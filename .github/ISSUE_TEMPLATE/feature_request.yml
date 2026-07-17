@@ -1,0 +1,21 @@
+name: 機能要望 / Feature request
+description: 新機能や使い勝手の改善を提案します。
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: 解決したいこと / Problem to solve
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 希望する動作 / Proposed behavior
+    validations:
+      required: true
+  - type: textarea
+    id: tradeoffs
+    attributes:
+      label: 画質・速度・容量への希望 / Quality, speed, and storage priorities
