@@ -1,0 +1,66 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets\MagicRestorer.ico</ApplicationIcon>
+    <AssemblyName>MagicRestorer</AssemblyName>
+    <RootNamespace>MagicRestorer</RootNamespace>
+    <Version>0.4.2-alpha.1</Version>
+    <Authors>Magic Restorer contributors</Authors>
+    <Description>AI video upscaling and frame interpolation desktop application.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Resource Include="Assets\MagicRestorer.ico" />
+    <Resource Include="Assets\MagicRestorer.png" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Content Include="..\..\tools\README.md">
+      <Link>tools\README.md</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
+    <Content Include="..\..\tools\realesrgan\LICENSE;
+                      ..\..\tools\realesrgan\README_windows.md;
+                      ..\..\tools\realesrgan\realesrgan-ncnn-vulkan.exe;
+                      ..\..\tools\realesrgan\vcomp140.dll">
+      <Link>tools\realesrgan\%(Filename)%(Extension)</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
+    <Content Include="..\..\tools\realesrgan\models\realesr-animevideov3-x2.*;
+                      ..\..\tools\realesrgan\models\realesr-animevideov3-x4.*;
+                      ..\..\tools\realesrgan\models\realesrgan-x4plus.*;
+                      ..\..\tools\realesrgan\models\realesrgan-x4plus-anime.*">
+      <Link>tools\realesrgan\models\%(Filename)%(Extension)</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
+    <Content Include="..\..\tools\rife\LICENSE;
+                      ..\..\tools\rife\README.md;
+                      ..\..\tools\rife\rife-ncnn-vulkan.exe;
+                      ..\..\tools\rife\vcomp140.dll">
+      <Link>tools\rife\%(Filename)%(Extension)</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
+    <Content Include="..\..\tools\rife\rife-v4.6\**\*">
+      <Link>tools\rife\rife-v4.6\%(RecursiveDir)%(Filename)%(Extension)</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
+  </ItemGroup>
+
+  <ItemGroup Condition="Exists('..\..\tools\ffmpeg\bin\ffmpeg.exe') And Exists('..\..\tools\ffmpeg\bin\ffprobe.exe')">
+    <Content Include="..\..\tools\ffmpeg\bin\ffmpeg.exe;..\..\tools\ffmpeg\bin\ffprobe.exe">
+      <Link>tools\ffmpeg\bin\%(Filename)%(Extension)</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
+  </ItemGroup>
+</Project>
