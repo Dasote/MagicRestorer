@@ -86,13 +86,7 @@ if (Get-ChildItem -LiteralPath $publishRoot -Recurse -File | Where-Object Name -
 
 Write-Host "Creating portable package..."
 $portablePath = Join-Path $releaseRoot "MagicRestorer-Portable-v$Version-win-x64.zip"
-Compress-Archive -Path (Join-Path $publishRoot "*") -Destin$sourceParent = Split-Path $sourceStage
-$sourceLeaf = Split-Path $sourceStage -Leaf
-& tar.exe -a -c -f $sourceZip -C $sourceParent $sourceLeaf
-if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $sourceZip))
-{
-    throw "Public source archive creation failed."
-}ationPath $portablePath -CompressionLevel Optimal
+Compress-Archive -Path (Join-Path $publishRoot "*") -DestinationPath $portablePath -CompressionLevel Optimal
 
 Write-Host "Creating public source package..."
 $sourceDirectories = @("src", "scripts", "docs", "installer", ".github")
@@ -137,7 +131,13 @@ foreach ($toolFile in @(
 }
 
 $sourceZip = Join-Path $releaseRoot "MagicRestorer-Source-v$Version.zip"
-Compress-Archive -Path $sourceStage -DestinationPath $sourceZip -CompressionLevel Optimal
+$sourceParent = Split-Path $sourceStage
+$sourceLeaf = Split-Path $sourceStage -Leaf
+& tar.exe -a -c -f $sourceZip -C $sourceParent $sourceLeaf
+if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $sourceZip))
+{
+    throw "Public source archive creation failed."
+}
 
 if (-not $SkipInstaller)
 {
