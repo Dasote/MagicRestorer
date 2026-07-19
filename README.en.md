@@ -1,4 +1,4 @@
-# Magic Restorer α v0.4.2
+# Magic Restorer α v0.4.4
 
 [日本語](README.md)
 
@@ -9,6 +9,7 @@ Magic Restorer is an open-source Windows desktop application for local AI video 
 ## Highlights
 
 - MP4 / MKV / MOV / AVI / WebM selection and drag-and-drop
+- AI processing of only a selected start/end range using timecodes or sliders
 - 2x / 4x live-action and anime upscaling with Real-ESRGAN
 - Actual intermediate-frame generation with RIFE for 60 / 90 / 120 fps output
 - Monitor-aware resolution and frame-rate recommendations
@@ -16,7 +17,9 @@ Magic Restorer is an open-source Windows desktop application for local AI video 
 - Standard / High / Highest quality and Balanced / Fast / Maximum Load performance presets
 - Scene-cut protection for frame interpolation
 - Multiple audio tracks, text subtitles, chapters, and metadata preservation
-- Resumable jobs, time and storage estimates, and per-stage performance logs
+- Resumable jobs that reuse completed frames, completion-only progress notifications, and calibrated estimates
+- Interrupted-job storage reporting and safe deletion that preserves source and output videos
+- Processing history with output/log/workspace shortcuts and safe completed-job cleanup
 - User-selected temporary workspace for intermediate PNGs
 - Instant Japanese / English switching with saved preference
 - Official tool update checks without automatic binary replacement
@@ -59,7 +62,7 @@ Install NSIS 3.12 and run the following command to generate public packages:
 .\scripts\Build-PublicRelease.ps1
 ```
 
-Artifacts are written to `artifacts/release/v0.4.2-alpha.1/`.
+Artifacts are written to `artifacts/release/v0.4.4-alpha.2/`.
 
 ## Privacy
 

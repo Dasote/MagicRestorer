@@ -72,6 +72,9 @@ public sealed class VideoJobSettings
     public bool ProtectSceneChanges { get; init; } = true;
     public bool PreviewOnly { get; init; }
     public int PreviewSeconds { get; init; } = 10;
+    public bool RangeEnabled { get; init; }
+    public double RangeStartSeconds { get; init; }
+    public double RangeEndSeconds { get; init; }
     public bool KeepWorkspace { get; init; }
     public int RealEsrganGpuId { get; init; } = 0;
     public int RealEsrganTileSize { get; init; } = 0;

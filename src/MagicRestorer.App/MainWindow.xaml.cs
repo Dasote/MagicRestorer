@@ -20,6 +20,7 @@ public partial class MainWindow : Window
     private readonly DisplayService _displayService = new();
     private readonly UserSettingsService _userSettingsService = new();
     private readonly OutputPlanningService _planningService = new();
+    private readonly ProcessingEstimateService _estimateService = new();
     private readonly ToolUpdateService _toolUpdateService;
     private readonly List<DisplayInfo> _displays = new();
     private UserSettings _userSettings = new();
@@ -27,11 +28,14 @@ public partial class MainWindow : Window
     private bool _resolutionManuallyChanged;
     private bool _fpsManuallyChanged;
     private bool _aspectManuallyChanged;
+    private bool _updatingRangeControls;
     private CancellationTokenSource? _toolUpdateCancellation;
     private CancellationTokenSource? _cancellation;
     private CancellationTokenSource? _probeCancellation;
     private VideoMetadata? _metadata;
     private VideoJobSettings? _pendingResumeSettings;
+    private JobHistoryWindow? _historyWindow;
+    private InterruptedJobsWindow? _interruptedJobsWindow;
 
     public MainWindow()
     {
@@ -153,6 +157,7 @@ public partial class MainWindow : Window
             if (!string.Equals(InputPathTextBox.Text, filePath, StringComparison.OrdinalIgnoreCase)) return;
             _metadata = metadata;
             MetadataTextBlock.Text = _metadata.ToDisplayString();
+            InitializeRangeControls(_metadata.DurationSeconds);
             DeinterlaceCheckBox.IsChecked = _metadata.IsInterlaced;
             if (AutoRecommendCheckBox.IsChecked == true)
                 ApplyRecommendedSettings(force: false);
@@ -221,6 +226,7 @@ public partial class MainWindow : Window
             return;
         }
 
+        var selectedRange = GetRangeSelection();
         var settings = pendingResume ?? new VideoJobSettings
         {
             InputPath = InputPathTextBox.Text,
@@ -242,6 +248,9 @@ public partial class MainWindow : Window
             ProtectSceneChanges = ProtectSceneChangesCheckBox.IsChecked == true,
             PreviewOnly = previewOnly,
             PreviewSeconds = 10,
+            RangeEnabled = selectedRange.Enabled,
+            RangeStartSeconds = selectedRange.Start,
+            RangeEndSeconds = selectedRange.End,
             KeepWorkspace = KeepWorkspaceCheckBox.IsChecked == true,
             WorkspaceRootPath = WorkspaceRootTextBox.Text,
             RealEsrganGpuId = ParseTuningValue(GpuIdTextBox, L("GpuNumber"), 0, 15),
@@ -260,19 +269,30 @@ public partial class MainWindow : Window
         var progress = new Progress<PipelineProgress>(p =>
         {
             ProgressBar.Value = Math.Clamp(p.Percent, 0, 100);
-            ProgressTextBlock.Text = $"{p.Stage}  {p.Percent:0}%";
+            ProgressTextBlock.Text = p.EstimatedRemaining is null
+                ? $"{p.Stage}  {p.Percent:0}%"
+                : L("ProgressWithRemaining", p.Stage, p.Percent, FormatRemaining(p.EstimatedRemaining.Value));
             if (!string.IsNullOrWhiteSpace(p.Message)) AppendLog(p.Message);
         });
 
         try
         {
-            var result = await _pipelineService.ExecuteAsync(
+            var result = await _pipelineService.ExecuteDetailedAsync(
                 settings, progress, AppendLog, _cancellation.Token);
 
             ProgressBar.Value = 100;
             ProgressTextBlock.Text = L("CompletedProgress");
-            AppendLog(L("OutputCompleted", result));
-            MessageBox.Show(this, L("CompletedMessage"), "Magic Restorer",
+            AppendLog(L("OutputCompleted", result.OutputPath));
+            var stageSummary = string.Join(Environment.NewLine, result.Stages.Select(stage =>
+                L("CompletedStageSummary", stage.Stage, TimeSpan.FromSeconds(stage.ElapsedSeconds),
+                    stage.FramesPerSecond, stage.AverageGpuPercent is null ? L("Unknown") : $"{stage.AverageGpuPercent:0.0}%")));
+            var completionSummary = L("CompletedSummary", result.OutputPath, result.TotalElapsed,
+                result.OutputWidth, result.OutputHeight, result.OutputFramesPerSecond,
+                result.OutputBytes / 1_073_741_824d,
+                L("CompletedRangeSummary", VideoRangeService.FormatTimecode(result.RangeStartSeconds),
+                    VideoRangeService.FormatTimecode(result.RangeStartSeconds + result.RangeDurationSeconds)),
+                stageSummary);
+            MessageBox.Show(this, completionSummary, "Magic Restorer",
                 MessageBoxButton.OK, MessageBoxImage.Information);
         }
         catch (OperationCanceledException)
@@ -315,6 +335,40 @@ public partial class MainWindow : Window
     private async void ToolUpdate_Click(object sender, RoutedEventArgs e)
         => await CheckToolUpdatesAsync(showDialog: true);
 
+    private void History_Click(object sender, RoutedEventArgs e)
+    {
+        if (_historyWindow is not null)
+        {
+            _historyWindow.Activate();
+            return;
+        }
+        try
+        {
+            var selectedRoot = WorkspaceStorageService.ResolveRoot(WorkspaceRootTextBox.Text);
+            _historyWindow = new JobHistoryWindow(new[]
+            {
+                selectedRoot,
+                WorkspaceStorageService.LegacyDefaultRoot
+            })
+            {
+                Owner = this
+            };
+            _historyWindow.Closed += (_, _) =>
+            {
+                _historyWindow = null;
+                RefreshRecoverableJobs();
+            };
+            _historyWindow.Show();
+        }
+        catch (Exception ex)
+        {
+            _historyWindow = null;
+            AppendLog(L("HistoryOpenFailed", ex.Message));
+            MessageBox.Show(this, L("HistoryOpenFailed", ex.Message), "Magic Restorer",
+                MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+    }
+
     private async void ResumeJob_Click(object sender, RoutedEventArgs e)
     {
         var job = CreateRecoveryService().FindRecoverable().FirstOrDefault();
@@ -345,7 +399,42 @@ public partial class MainWindow : Window
         OutputPathTextBox.Text = job.Settings.OutputPath;
         if (!string.IsNullOrWhiteSpace(job.Settings.WorkspaceRootPath))
             WorkspaceRootTextBox.Text = job.Settings.WorkspaceRootPath;
+        ApplyRangeSettings(job.Settings);
         await RunPipelineAsync(job.Settings.PreviewOnly);
+    }
+
+    private void ManageInterruptedJobs_Click(object sender, RoutedEventArgs e)
+    {
+        if (_interruptedJobsWindow is not null)
+        {
+            _interruptedJobsWindow.Activate();
+            return;
+        }
+        try
+        {
+            var selectedRoot = WorkspaceStorageService.ResolveRoot(WorkspaceRootTextBox.Text);
+            _interruptedJobsWindow = new InterruptedJobsWindow(new[]
+            {
+                selectedRoot,
+                WorkspaceStorageService.LegacyDefaultRoot
+            })
+            {
+                Owner = this
+            };
+            _interruptedJobsWindow.JobsChanged += (_, _) => RefreshRecoverableJobs();
+            _interruptedJobsWindow.Closed += (_, _) =>
+            {
+                _interruptedJobsWindow = null;
+                RefreshRecoverableJobs();
+            };
+            _interruptedJobsWindow.Show();
+        }
+        catch (Exception ex)
+        {
+            _interruptedJobsWindow = null;
+            MessageBox.Show(this, L("DeleteJobFailed", ex.Message), L("InterruptedJobsTitle"),
+                MessageBoxButton.OK, MessageBoxImage.Error);
+        }
     }
 
     private JobRecoveryService CreateRecoveryService()
@@ -366,6 +455,7 @@ public partial class MainWindow : Window
         catch { count = 0; }
         ResumeJobButton.Content = count > 0 ? L("ResumeJobCount", count) : FindResource("ResumeJobButton");
         ResumeJobButton.IsEnabled = count > 0 && _cancellation is null;
+        ManageInterruptedJobsButton.IsEnabled = count > 0 && _cancellation is null;
         if (count > 0) AppendLog(L("RecoverableCount", count));
     }
 
@@ -534,6 +624,11 @@ public partial class MainWindow : Window
 
         try
         {
+            if (RangeEnabledCheckBox.IsChecked == true)
+            {
+                if (_metadata is null) throw new ArgumentException(L("RangeMetadataRequired"));
+                _ = VideoRangeService.Resolve(BuildPlanningSettings(), _metadata);
+            }
             var workspace = WorkspaceStorageService.PrepareRoot(WorkspaceRootTextBox.Text);
             WorkspaceRootTextBox.Text = workspace.Path;
             AppendLog(L("WorkspaceVerified", workspace.Path, workspace.AvailableFreeBytes / 1_073_741_824d));
@@ -583,9 +678,16 @@ public partial class MainWindow : Window
         ProcessThreadsTextBox.IsEnabled = !running;
         SaveThreadsTextBox.IsEnabled = !running;
         LanguageButton.IsEnabled = !running;
+        HistoryButton.IsEnabled = !running;
+        RangeEnabledCheckBox.IsEnabled = !running && _metadata is not null;
+        RangeStartTextBox.IsEnabled = !running && RangeEnabledCheckBox.IsChecked == true;
+        RangeEndTextBox.IsEnabled = !running && RangeEnabledCheckBox.IsChecked == true;
+        RangeStartSlider.IsEnabled = !running && RangeEnabledCheckBox.IsChecked == true;
+        RangeEndSlider.IsEnabled = !running && RangeEnabledCheckBox.IsChecked == true;
         var recoverableCount = 0;
         try { recoverableCount = CreateRecoveryService().FindRecoverable().Count; } catch { }
         ResumeJobButton.IsEnabled = !running && recoverableCount > 0;
+        ManageInterruptedJobsButton.IsEnabled = !running && recoverableCount > 0;
     }
 
     private void AppendLog(string message)
@@ -683,25 +785,26 @@ public partial class MainWindow : Window
         var plan = _planningService.CreatePlan(_metadata, GetSelectedDisplay(), settings);
         var width = plan.OutputWidth;
         var height = plan.OutputHeight;
-        var frameCount = Math.Max(1, _metadata.EstimatedFrameCount);
-        var inputMegapixels = (double)_metadata.Width * _metadata.Height / 1_000_000d;
-        var secondsPerFramePerMegapixel = GetModelPreset() == UpscaleModelPreset.Anime ? 0.7 : 3.0;
-        var aiScaleFactor = plan.AiScale == 4 ? 1.8 : 1.0;
-        var qualityFactor = GetQualityPreset() == QualityPreset.Highest ? 6.0 :
-            GetQualityPreset() == QualityPreset.Standard ? 0.9 : 1.0;
-        var performanceFactor = GetPerformancePreset() == PerformancePreset.Balanced ? 1.0 : 0.65;
-        var interpolationSeconds = plan.NeedsInterpolation
-            ? frameCount * plan.FrameRatio * ((double)width * height / 1_000_000d) * 0.12
-            : 0;
-        var estimatedSeconds = frameCount * inputMegapixels * secondsPerFramePerMegapixel * aiScaleFactor * qualityFactor +
-            interpolationSeconds * performanceFactor;
+        var estimate = _estimateService.Calculate(_metadata, plan, settings);
+        IReadOnlyList<JobHistoryEntry> history;
+        try
+        {
+            history = new JobHistoryService().Load(new[]
+            {
+                WorkspaceStorageService.ResolveRoot(WorkspaceRootTextBox.Text),
+                WorkspaceStorageService.LegacyDefaultRoot
+            });
+        }
+        catch { history = Array.Empty<JobHistoryEntry>(); }
+        var calibration = _estimateService.Calibrate(history, settings);
+        var estimatedSeconds = estimate.Seconds * calibration.Factor;
         var estimatedMinutes = Math.Max(0.1, estimatedSeconds / 60.0);
-        var estimatedBytes = frameCount * ((long)_metadata.Width * _metadata.Height * 3L + (long)width * height * 3L);
-        if (plan.NeedsInterpolation) estimatedBytes += (long)(frameCount * plan.FrameRatio) * width * height * 3L;
-        var estimatedGb = estimatedBytes / 1024d / 1024d / 1024d;
+        var estimatedGb = estimate.WorkspaceBytes / 1024d / 1024d / 1024d;
         var recommendation = _metadata.Width >= 1920 && GetOutputResolution() is OutputResolutionMode.Scale2x or OutputResolutionMode.Scale4x
             ? L("EstimateHighResolution")
             : string.Empty;
+        if (calibration.SampleCount > 0)
+            recommendation += L("EstimateCalibrated", calibration.SampleCount, calibration.Factor);
 
         var warning = string.IsNullOrWhiteSpace(plan.Warning) ? string.Empty : L("WarningPrefix", plan.Warning);
         EstimateTextBlock.Text = L("Estimate", _metadata.Width, _metadata.Height, _metadata.FramesPerSecond,
@@ -917,25 +1020,145 @@ public partial class MainWindow : Window
         catch { }
     }
 
-    private VideoJobSettings BuildPlanningSettings() => new()
+    private VideoJobSettings BuildPlanningSettings()
     {
-        InputPath = InputPathTextBox?.Text ?? string.Empty,
-        OutputPath = OutputPathTextBox?.Text ?? "output.mp4",
-        ModelPreset = GetModelPreset(),
-        QualityPreset = GetQualityPreset(),
-        PerformancePreset = GetPerformancePreset(),
-        OutputResolution = GetOutputResolution(),
-        FrameRateMode = GetFpsMode(),
-        AspectRatioMode = GetAspectRatioMode(),
-        MonitorWidth = GetSelectedDisplay().PixelWidth,
-        MonitorHeight = GetSelectedDisplay().PixelHeight,
-        MonitorRefreshRate = GetSelectedDisplay().RefreshRate,
-        CustomWidth = ParseValueOrDefault(CustomWidthTextBox.Text, 1920),
-        CustomHeight = ParseValueOrDefault(CustomHeightTextBox.Text, 1080),
-        CustomFramesPerSecond = ParseDoubleOrDefault(CustomFpsTextBox.Text, 60),
-        ProtectSceneChanges = ProtectSceneChangesCheckBox?.IsChecked != false,
-        WorkspaceRootPath = WorkspaceRootTextBox?.Text ?? string.Empty
-    };
+        var range = GetRangeSelection();
+        return new VideoJobSettings
+        {
+            InputPath = InputPathTextBox?.Text ?? string.Empty,
+            OutputPath = OutputPathTextBox?.Text ?? "output.mp4",
+            ModelPreset = GetModelPreset(),
+            QualityPreset = GetQualityPreset(),
+            PerformancePreset = GetPerformancePreset(),
+            OutputResolution = GetOutputResolution(),
+            FrameRateMode = GetFpsMode(),
+            AspectRatioMode = GetAspectRatioMode(),
+            MonitorWidth = GetSelectedDisplay().PixelWidth,
+            MonitorHeight = GetSelectedDisplay().PixelHeight,
+            MonitorRefreshRate = GetSelectedDisplay().RefreshRate,
+            CustomWidth = ParseValueOrDefault(CustomWidthTextBox.Text, 1920),
+            CustomHeight = ParseValueOrDefault(CustomHeightTextBox.Text, 1080),
+            CustomFramesPerSecond = ParseDoubleOrDefault(CustomFpsTextBox.Text, 60),
+            ProtectSceneChanges = ProtectSceneChangesCheckBox?.IsChecked != false,
+            WorkspaceRootPath = WorkspaceRootTextBox?.Text ?? string.Empty,
+            RangeEnabled = range.Enabled,
+            RangeStartSeconds = range.Start,
+            RangeEndSeconds = range.End
+        };
+    }
+
+    private (bool Enabled, double Start, double End) GetRangeSelection()
+    {
+        var maximum = Math.Max(0.1, _metadata?.DurationSeconds ?? RangeEndSlider?.Maximum ?? 1);
+        if (RangeEnabledCheckBox?.IsChecked != true) return (false, 0, maximum);
+        var start = VideoRangeService.TryParseTimecode(RangeStartTextBox?.Text, out var parsedStart)
+            ? parsedStart : RangeStartSlider?.Value ?? 0;
+        var end = VideoRangeService.TryParseTimecode(RangeEndTextBox?.Text, out var parsedEnd)
+            ? parsedEnd : RangeEndSlider?.Value ?? maximum;
+        return (true, start, end);
+    }
+
+    private void InitializeRangeControls(double durationSeconds)
+    {
+        _updatingRangeControls = true;
+        var duration = Math.Max(0.1, durationSeconds);
+        RangeStartSlider.Maximum = duration;
+        RangeEndSlider.Maximum = duration;
+        RangeStartSlider.Value = 0;
+        RangeEndSlider.Value = duration;
+        RangeStartTextBox.Text = VideoRangeService.FormatTimecode(0);
+        RangeEndTextBox.Text = VideoRangeService.FormatTimecode(duration);
+        RangeEnabledCheckBox.IsChecked = false;
+        _updatingRangeControls = false;
+        UpdateRangeControlState();
+    }
+
+    private void ApplyRangeSettings(VideoJobSettings settings)
+    {
+        _updatingRangeControls = true;
+        var maximum = Math.Max(0.1, Math.Max(_metadata?.DurationSeconds ?? 0,
+            Math.Max(settings.RangeEndSeconds, 1)));
+        RangeStartSlider.Maximum = maximum;
+        RangeEndSlider.Maximum = maximum;
+        RangeStartSlider.Value = Math.Clamp(settings.RangeStartSeconds, 0, maximum);
+        RangeEndSlider.Value = Math.Clamp(settings.RangeEndSeconds > 0 ? settings.RangeEndSeconds : maximum, 0, maximum);
+        RangeStartTextBox.Text = VideoRangeService.FormatTimecode(RangeStartSlider.Value);
+        RangeEndTextBox.Text = VideoRangeService.FormatTimecode(RangeEndSlider.Value);
+        RangeEnabledCheckBox.IsChecked = settings.RangeEnabled;
+        _updatingRangeControls = false;
+        UpdateRangeControlState();
+    }
+
+    private void RangeEnabled_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_updatingRangeControls) return;
+        UpdateRangeControlState();
+        UpdateEstimate();
+    }
+
+    private void RangeSlider_Changed(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_updatingRangeControls || RangeStartSlider is null || RangeEndSlider is null) return;
+        _updatingRangeControls = true;
+        if (ReferenceEquals(sender, RangeStartSlider) && RangeStartSlider.Value >= RangeEndSlider.Value)
+            RangeStartSlider.Value = Math.Max(0, RangeEndSlider.Value - 0.1);
+        if (ReferenceEquals(sender, RangeEndSlider) && RangeEndSlider.Value <= RangeStartSlider.Value)
+            RangeEndSlider.Value = Math.Min(RangeEndSlider.Maximum, RangeStartSlider.Value + 0.1);
+        RangeStartTextBox.Text = VideoRangeService.FormatTimecode(RangeStartSlider.Value);
+        RangeEndTextBox.Text = VideoRangeService.FormatTimecode(RangeEndSlider.Value);
+        _updatingRangeControls = false;
+        UpdateRangeSummary();
+        UpdateEstimate();
+    }
+
+    private void RangeTime_LostFocus(object sender, RoutedEventArgs e)
+    {
+        if (_updatingRangeControls) return;
+        if (!VideoRangeService.TryParseTimecode(RangeStartTextBox.Text, out var start) ||
+            !VideoRangeService.TryParseTimecode(RangeEndTextBox.Text, out var end) ||
+            start < 0 || end <= start || end > RangeEndSlider.Maximum + 0.05)
+        {
+            MessageBox.Show(this, L("RangeTimeInvalid"), L("SettingsCheckTitle"),
+                MessageBoxButton.OK, MessageBoxImage.Warning);
+            _updatingRangeControls = true;
+            RangeStartTextBox.Text = VideoRangeService.FormatTimecode(RangeStartSlider.Value);
+            RangeEndTextBox.Text = VideoRangeService.FormatTimecode(RangeEndSlider.Value);
+            _updatingRangeControls = false;
+            return;
+        }
+        _updatingRangeControls = true;
+        RangeStartSlider.Value = start;
+        RangeEndSlider.Value = end;
+        RangeStartTextBox.Text = VideoRangeService.FormatTimecode(start);
+        RangeEndTextBox.Text = VideoRangeService.FormatTimecode(end);
+        _updatingRangeControls = false;
+        UpdateRangeSummary();
+        UpdateEstimate();
+    }
+
+    private void UpdateRangeControlState()
+    {
+        if (RangeEnabledCheckBox is null) return;
+        var enabled = RangeEnabledCheckBox.IsChecked == true && _cancellation is null && _metadata is not null;
+        RangeStartTextBox.IsEnabled = enabled;
+        RangeEndTextBox.IsEnabled = enabled;
+        RangeStartSlider.IsEnabled = enabled;
+        RangeEndSlider.IsEnabled = enabled;
+        RangeEnabledCheckBox.IsEnabled = _cancellation is null && _metadata is not null;
+        UpdateRangeSummary();
+    }
+
+    private void UpdateRangeSummary()
+    {
+        if (RangeSummaryTextBlock is null) return;
+        if (RangeEnabledCheckBox.IsChecked != true)
+        {
+            RangeSummaryTextBlock.Text = L("RangeFullVideo");
+            return;
+        }
+        var duration = Math.Max(0, RangeEndSlider.Value - RangeStartSlider.Value);
+        RangeSummaryTextBlock.Text = L("RangeDuration", VideoRangeService.FormatTimecode(duration));
+    }
 
     private static void SelectByTag(ComboBox comboBox, string tag)
     {
@@ -949,6 +1172,11 @@ public partial class MainWindow : Window
 
     private static double ParseDoubleOrDefault(string? value, double fallback)
         => double.TryParse(value, out var parsed) && parsed is >= 1 and <= 240 ? parsed : fallback;
+
+    private static string FormatRemaining(TimeSpan value)
+        => value.TotalHours >= 1
+            ? $"{(int)value.TotalHours}:{value.Minutes:00}:{value.Seconds:00}"
+            : $"{value.Minutes:00}:{value.Seconds:00}";
 
     private static string L(string key, params object?[] arguments)
         => LocalizationService.T(key, arguments);

@@ -1,6 +1,6 @@
 # FFmpeg / FFprobe 導入ガイド
 
-Magic Restorer α v0.4.2の公開用インストーラーには、ライセンス上の配布条件を明確に分離するためFFmpegとFFprobeを同梱していません。動画解析と動画処理には両方が必要です。
+Magic Restorer α v0.4.4の公開用インストーラーには、ライセンス上の配布条件を明確に分離するためFFmpegとFFprobeを同梱していません。動画解析と動画処理には両方が必要です。
 
 ## 日本語
 
@@ -16,7 +16,7 @@ Magic Restorer α v0.4.2の公開用インストーラーには、ライセン�
 
 ## English
 
-The public Magic Restorer α v0.4.2 installer does not bundle FFmpeg or FFprobe so that their distribution obligations remain clearly separate. Both tools are required for video probing and processing.
+The public Magic Restorer α v0.4.4 installer does not bundle FFmpeg or FFprobe so that their distribution obligations remain clearly separate. Both tools are required for video probing and processing.
 
 1. Open the [official FFmpeg download page](https://ffmpeg.org/download.html).
 2. Choose one of the Windows providers listed under “Windows EXE Files.”
