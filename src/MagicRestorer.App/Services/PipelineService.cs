@@ -15,6 +15,7 @@ public sealed class PipelineService
     private readonly HardwareMetricsService _hardwareMetrics = new();
     private readonly StorageInfoService _storageInfo = new();
     private readonly OutputPlanningService _planningService = new();
+    private readonly ProcessingEstimateService _estimateService = new();
     private readonly SceneChangeProtectionService _sceneChangeProtection = new();
 
     public PipelineService(ToolLocator toolLocator, VideoProbeService probeService)
@@ -28,7 +29,16 @@ public sealed class PipelineService
         IProgress<PipelineProgress> progress,
         Action<string> log,
         CancellationToken cancellationToken)
+        => (await ExecuteDetailedAsync(settings, progress, log, cancellationToken)).OutputPath;
+
+    public async Task<PipelineExecutionResult> ExecuteDetailedAsync(
+        VideoJobSettings settings,
+        IProgress<PipelineProgress> progress,
+        Action<string> log,
+        CancellationToken cancellationToken)
     {
+        var startedAt = DateTimeOffset.Now;
+        var stageResults = new List<StagePerformance>();
         ValidateSettings(settings);
         var tools = _toolLocator.ResolveAll();
         var metadata = await _probeService.ProbeAsync(settings.InputPath, cancellationToken);
@@ -44,6 +54,8 @@ public sealed class PipelineService
             WorkAreaHeight = settings.MonitorHeight
         };
         var plan = _planningService.CreatePlan(metadata, display, settings);
+        var selectedRange = VideoRangeService.Resolve(settings, metadata);
+        var baselineEstimate = _estimateService.Calculate(metadata, plan, settings);
         var targetWidth = plan.OutputWidth;
         var targetHeight = plan.OutputHeight;
         var aiScale = plan.AiScale;
@@ -84,9 +96,8 @@ public sealed class PipelineService
 
         WriteLog(L("WorkspaceLog", workspace));
         WriteLog(L("TempRootLog", workspaceRoot.Path, workspaceRoot.AvailableFreeBytes / 1_073_741_824d));
-        var sourceFramesForEstimate = settings.PreviewOnly
-            ? Math.Min(metadata.EstimatedFrameCount, metadata.FramesPerSecond * settings.PreviewSeconds)
-            : metadata.EstimatedFrameCount;
+        var sourceFramesForEstimate = Math.Max(1,
+            (long)Math.Round(selectedRange.DurationSeconds * metadata.FramesPerSecond));
         var aiPixelsForEstimate = (double)metadata.Width * aiScale * metadata.Height * aiScale;
         var rawWorkspaceEstimate = sourceFramesForEstimate *
             ((double)metadata.Width * metadata.Height * 3 + aiPixelsForEstimate * 3);
@@ -96,6 +107,10 @@ public sealed class PipelineService
             WriteLog(L("LowSpaceWarning"));
         if (isResume) WriteLog(L("ResumeStageLog", lastCompletedStage));
         WriteLog(L("InputMetadataLog", metadata.ToDisplayString()));
+        WriteLog(selectedRange.IsPartial
+            ? L("SelectedRangeLog", VideoRangeService.FormatTimecode(selectedRange.StartSeconds),
+                VideoRangeService.FormatTimecode(selectedRange.EndSeconds), selectedRange.DurationSeconds)
+            : L("FullRangeLog", selectedRange.DurationSeconds));
         WriteLog(L("OutputResolutionLog", targetWidth, targetHeight, aiScale));
         WriteLog(L("OutputFpsLog", plan.OutputFramesPerSecond, plan.PixelRatio, plan.FrameRatio));
         WriteLog(L("AspectLog", settings.AspectRatioMode, plan.VideoFilter));
@@ -133,29 +148,37 @@ public sealed class PipelineService
                 jobRecovery.Update(manifest, JobManifestStatus.Running, "Extracting", lastCompletedStage);
                 progress.Report(new PipelineProgress(L("StageExtract"), 2, L("ExtractMessage")));
                 var extractTimer = Stopwatch.StartNew();
-                sceneChangeTimes = await ExtractFramesAsync(settings, tools.Ffmpeg!, inputFrames,
+                sceneChangeTimes = await ExtractFramesAsync(settings, selectedRange, tools.Ffmpeg!, inputFrames,
                     extractionFps, settings.ProtectSceneChanges && plan.NeedsInterpolation, WriteLog, cancellationToken);
                 extractTimer.Stop();
                 inputCount = CountPng(inputFrames);
                 if (inputCount < 2) throw new InvalidOperationException(L("FramesMissing"));
                 WriteLog(L("StageCompletedFrames", L("StageExtract"), extractTimer.Elapsed, inputCount,
                     inputCount / Math.Max(0.001, extractTimer.Elapsed.TotalSeconds), extractTimer.Elapsed.TotalMilliseconds / inputCount));
+                stageResults.Add(new StagePerformance(L("StageExtract"), extractTimer.Elapsed.TotalSeconds,
+                    inputCount, inputCount / Math.Max(0.001, extractTimer.Elapsed.TotalSeconds), null, null));
                 lastCompletedStage = "FramesExtracted";
                 jobRecovery.Update(manifest, JobManifestStatus.Running, "Upscaling", lastCompletedStage,
                     sceneChangeTimes: sceneChangeTimes);
             }
             if (inputCount < 2) throw new InvalidOperationException(L("FramesMissing"));
 
-            if (isResume && StageRank(lastCompletedStage) >= StageRank("Upscaled") && CountPng(upscaledFrames) >= inputCount)
+            var completedUpscaledFrames = isResume
+                ? FrameResumeService.CountCompleteFrames(inputFrames, upscaledFrames)
+                : 0;
+            if (isResume && completedUpscaledFrames >= inputCount)
             {
-                WriteLog(L("ResumeUpscale", CountPng(upscaledFrames)));
+                WriteLog(L("ResumeUpscale", completedUpscaledFrames));
+                lastCompletedStage = "Upscaled";
+                jobRecovery.Update(manifest, JobManifestStatus.Running,
+                    plan.NeedsInterpolation ? "Interpolating" : "Encoding", lastCompletedStage);
             }
             else
             {
                 jobRecovery.Update(manifest, JobManifestStatus.Running, "Upscaling", lastCompletedStage);
                 progress.Report(new PipelineProgress(L("StageUpscale"), 18, L("UpscaleMessage")));
-                await RunRealEsrganAsync(settings, aiScale, tools.RealEsrgan!, inputFrames, upscaledFrames,
-                    inputCount, progress, WriteLog, cancellationToken);
+                stageResults.Add(await RunRealEsrganAsync(settings, aiScale, tools.RealEsrgan!, inputFrames,
+                    upscaledFrames, inputCount, progress, WriteLog, cancellationToken));
                 lastCompletedStage = "Upscaled";
                 jobRecovery.Update(manifest, JobManifestStatus.Running,
                     plan.NeedsInterpolation ? "Interpolating" : "Encoding", lastCompletedStage);
@@ -193,13 +216,11 @@ public sealed class PipelineService
 
                     jobRecovery.Update(manifest, JobManifestStatus.Running, "Interpolating", lastCompletedStage);
                     progress.Report(new PipelineProgress(L("StageInterpolation"), 68, L("InterpolationMessage", targetFrames)));
-                    await RunRifeAsync(settings, tools.Rife!, interpolationInput, interpolatedFrames,
-                        targetFrames, progress, WriteLog, cancellationToken);
+                    stageResults.Add(await RunRifeAsync(settings, tools.Rife!, interpolationInput,
+                        interpolatedFrames, targetFrames, progress, WriteLog, cancellationToken));
                     if (settings.ProtectSceneChanges && sceneChangeTimes.Count > 0)
                     {
-                        var analyzedDuration = settings.PreviewOnly
-                            ? Math.Min(settings.PreviewSeconds, metadata.DurationSeconds)
-                            : metadata.DurationSeconds;
+                        var analyzedDuration = selectedRange.DurationSeconds;
                         var protectedFrames = _sceneChangeProtection.Apply(interpolationInput, interpolatedFrames,
                             sceneChangeTimes, analyzedDuration);
                         WriteLog(L("SceneProtectionLog", sceneChangeTimes.Count, protectedFrames));
@@ -213,10 +234,13 @@ public sealed class PipelineService
             jobRecovery.Update(manifest, JobManifestStatus.Running, "Encoding", lastCompletedStage);
             progress.Report(new PipelineProgress(L("StageEncoding"), 88, L("EncodingMessage")));
             var encodeTimer = Stopwatch.StartNew();
-            await EncodeOutputAsync(settings, tools.Ffmpeg!, encodeFrames, outputFps, encodeVideoFilter,
+            await EncodeOutputAsync(settings, selectedRange, tools.Ffmpeg!, encodeFrames, outputFps, encodeVideoFilter,
                 progress, WriteLog, cancellationToken);
             encodeTimer.Stop();
             WriteLog(L("EncodingComplete", encodeTimer.Elapsed));
+            var encodedFrames = CountPng(encodeFrames);
+            stageResults.Add(new StagePerformance(L("StageEncoding"), encodeTimer.Elapsed.TotalSeconds,
+                encodedFrames, encodedFrames / Math.Max(0.001, encodeTimer.Elapsed.TotalSeconds), null, null));
 
             if (!File.Exists(settings.OutputPath) || new FileInfo(settings.OutputPath).Length == 0)
                 throw new InvalidOperationException(L("OutputMissing"));
@@ -228,6 +252,38 @@ public sealed class PipelineService
             var logArchivePath = BuildLogArchivePath(workspaceRoot.Path, workspace);
             WriteLog(L("LogArchivePath", logArchivePath));
             var logArchived = TryArchiveLog(logPath, logArchivePath, logWriter, message => log(message));
+            var completedAt = DateTimeOffset.Now;
+            var executionResult = new PipelineExecutionResult(
+                manifest.JobId,
+                settings.InputPath,
+                settings.OutputPath,
+                workspace,
+                logArchived ? logArchivePath : logPath,
+                startedAt,
+                completedAt,
+                metadata.Width,
+                metadata.Height,
+                metadata.FramesPerSecond,
+                targetWidth,
+                targetHeight,
+                plan.OutputFramesPerSecond,
+                new FileInfo(settings.OutputPath).Length,
+                selectedRange.StartSeconds,
+                selectedRange.DurationSeconds,
+                settings.ModelPreset,
+                settings.QualityPreset,
+                settings.PerformancePreset,
+                baselineEstimate.Seconds,
+                stageResults);
+            try
+            {
+                var historyPath = new JobHistoryService().Save(workspaceRoot.Path, executionResult);
+                WriteLog(L("HistorySaved", historyPath));
+            }
+            catch (Exception ex)
+            {
+                WriteLog(L("HistorySaveFailed", ex.Message));
+            }
 
             if (!settings.KeepWorkspace && logArchived)
             {
@@ -241,7 +297,7 @@ public sealed class PipelineService
                 WriteLog(L("ArchiveFailedKeep"));
             }
 
-            return settings.OutputPath;
+            return executionResult;
         }
         catch (OperationCanceledException)
         {
@@ -262,6 +318,7 @@ public sealed class PipelineService
 
     private async Task<IReadOnlyList<double>> ExtractFramesAsync(
         VideoJobSettings settings,
+        VideoRange range,
         string ffmpeg,
         string outputDirectory,
         double? extractionFps,
@@ -270,9 +327,13 @@ public sealed class PipelineService
         CancellationToken cancellationToken)
     {
         var args = new List<string> { "-hide_banner", "-y" };
-        if (settings.PreviewOnly)
+        if (range.IsPartial)
         {
-            args.AddRange(new[] { "-ss", "0", "-t", settings.PreviewSeconds.ToString(CultureInfo.InvariantCulture) });
+            args.AddRange(new[]
+            {
+                "-ss", range.StartSeconds.ToString("0.########", CultureInfo.InvariantCulture),
+                "-t", range.DurationSeconds.ToString("0.########", CultureInfo.InvariantCulture)
+            });
         }
 
         args.AddRange(new[] { "-i", settings.InputPath, "-map", "0:v:0" });
@@ -302,7 +363,7 @@ public sealed class PipelineService
         return sceneChangeTimes;
     }
 
-    private async Task RunRealEsrganAsync(
+    private async Task<StagePerformance> RunRealEsrganAsync(
         VideoJobSettings settings,
         int aiScale,
         string executable,
@@ -321,9 +382,15 @@ public sealed class PipelineService
             : "realesrgan-x4plus";
         var modelPath = Path.Combine(exeDirectory, "models");
 
+        using var frameBatch = FrameResumeService.PreparePendingBatch(inputDirectory, outputDirectory);
+        if (frameBatch.CompletedFrameCount > 0)
+            log(L("ResumePartialUpscale", frameBatch.CompletedFrameCount, frameBatch.PendingFrameCount));
+        if (frameBatch.CopiedFrameCount > 0)
+            log(L("ResumeCopyFallback", frameBatch.CopiedFrameCount));
+
         var args = new List<string>
         {
-            "-i", inputDirectory,
+            "-i", frameBatch.InputDirectory,
             "-o", outputDirectory,
             "-s", aiScale.ToString(CultureInfo.InvariantCulture),
             "-m", modelPath,
@@ -342,18 +409,20 @@ public sealed class PipelineService
         log(L("RealCommand", FormatCommand(executable, args)));
         var runTask = _runner.RunAsync(new ProcessCommand(executable, args, exeDirectory),
             line => { if (!IsNoisyToolProgress(line)) log(line); }, cancellationToken);
-        var stats = await MonitorFramesAsync(runTask, outputDirectory, expectedFrames, 18, 65,
+        var stats = await MonitorFramesAsync(runTask, outputDirectory, expectedFrames,
+            frameBatch.CompletedFrameCount, 18, 65,
             L("StageUpscale"), progress, log, settings.RealEsrganGpuId, cancellationToken);
         var result = await runTask;
         EnsureSuccess(result, "Real-ESRGAN");
 
-        var outputCount = CountPng(outputDirectory);
+        var outputCount = FrameResumeService.CountCompleteFrames(inputDirectory, outputDirectory);
         if (outputCount < expectedFrames)
             throw new InvalidOperationException(L("UpscaledFramesMissing", outputCount, expectedFrames));
-        LogStageStats(L("StageUpscale"), stats, outputCount, result, log);
+        LogStageStats(L("StageUpscale"), stats, frameBatch.PendingFrameCount, result, log);
+        return CreateStagePerformance(L("StageUpscale"), stats, frameBatch.PendingFrameCount);
     }
 
-    private async Task RunRifeAsync(
+    private async Task<StagePerformance> RunRifeAsync(
         VideoJobSettings settings,
         string executable,
         string inputDirectory,
@@ -385,7 +454,7 @@ public sealed class PipelineService
         log(L("RifeCommand", FormatCommand(executable, args)));
         var runTask = _runner.RunAsync(new ProcessCommand(executable, args, exeDirectory),
             line => { if (!IsNoisyToolProgress(line)) log(line); }, cancellationToken);
-        var stats = await MonitorFramesAsync(runTask, outputDirectory, expectedFrames, 68, 86,
+        var stats = await MonitorFramesAsync(runTask, outputDirectory, expectedFrames, 0, 68, 86,
             L("StageInterpolation"), progress, log, settings.RealEsrganGpuId, cancellationToken);
         var result = await runTask;
         EnsureSuccess(result, "RIFE");
@@ -394,6 +463,7 @@ public sealed class PipelineService
         if (outputCount < 2)
             throw new InvalidOperationException(L("RifeOutputMissing"));
         LogStageStats(L("StageInterpolation"), stats, outputCount, result, log);
+        return CreateStagePerformance(L("StageInterpolation"), stats, outputCount);
     }
 
     private async Task ResizeFramesAsync(
@@ -431,6 +501,7 @@ public sealed class PipelineService
 
     private async Task EncodeOutputAsync(
         VideoJobSettings settings,
+        VideoRange range,
         string ffmpeg,
         string frameDirectory,
         double outputFps,
@@ -449,7 +520,13 @@ public sealed class PipelineService
         var containerInfo = await _probeService.ProbeContainerAsync(settings.InputPath, cancellationToken);
         var textSubtitles = containerInfo.SubtitleStreams.Where(stream => stream.CanConvertToMovText).ToArray();
         var skippedSubtitles = containerInfo.SubtitleStreams.Where(stream => !stream.CanConvertToMovText).ToArray();
-        log(L("StreamsPreserved", containerInfo.AudioStreams.Count, textSubtitles.Length, containerInfo.ChapterCount));
+        var rangeSubtitles = range.IsPartial
+            ? await PrepareRangeSubtitlesAsync(ffmpeg, settings.InputPath, frameDirectory, range,
+                Math.Min(range.DurationSeconds, outputDuration), textSubtitles, log, cancellationToken)
+            : Array.Empty<RangeSubtitleInput>();
+        var preservedSubtitleCount = range.IsPartial ? rangeSubtitles.Length : textSubtitles.Length;
+        log(L("StreamsPreserved", containerInfo.AudioStreams.Count, preservedSubtitleCount,
+            range.IsPartial ? 0 : containerInfo.ChapterCount));
         if (skippedSubtitles.Length > 0)
             log(L("ExcludeSubtitles", string.Join(", ", skippedSubtitles.Select(stream => $"#{stream.Index} {stream.CodecName}"))));
 
@@ -458,19 +535,49 @@ public sealed class PipelineService
             "-hide_banner", "-y",
             "-framerate", outputFps.ToString("0.########", CultureInfo.InvariantCulture),
             "-start_number", "0",
-            "-i", Path.Combine(frameDirectory, "%08d.png"),
-            "-i", settings.InputPath,
-            "-map", "0:v:0",
-            "-map", "1:a?",
+            "-i", Path.Combine(frameDirectory, "%08d.png")
         };
-        foreach (var subtitle in textSubtitles)
-            args.AddRange(new[] { "-map", $"1:{subtitle.Index}" });
+        if (range.IsPartial)
+        {
+            args.AddRange(new[]
+            {
+                "-ss", range.StartSeconds.ToString("0.########", CultureInfo.InvariantCulture),
+                "-t", range.DurationSeconds.ToString("0.########", CultureInfo.InvariantCulture)
+            });
+        }
+        args.AddRange(new[]
+        {
+            "-i", settings.InputPath
+        });
+        foreach (var subtitle in rangeSubtitles)
+            args.AddRange(new[] { "-i", subtitle.Path });
+        args.AddRange(new[] { "-map", "0:v:0", "-map", "1:a?" });
+        if (range.IsPartial)
+        {
+            for (var index = 0; index < rangeSubtitles.Length; index++)
+                args.AddRange(new[] { "-map", $"{index + 2}:0" });
+        }
+        else
+        {
+            foreach (var subtitle in textSubtitles)
+                args.AddRange(new[] { "-map", $"1:{subtitle.Index}" });
+        }
         args.AddRange(new[]
         {
             "-map_metadata", "1",
-            "-map_chapters", "1",
+            "-map_chapters", range.IsPartial ? "-1" : "1",
             "-vf", videoFilter
         });
+        if (range.IsPartial && containerInfo.ChapterCount > 0)
+            log(L("RangeChaptersExcluded", containerInfo.ChapterCount));
+        for (var index = 0; index < rangeSubtitles.Length; index++)
+        {
+            var stream = rangeSubtitles[index].Stream;
+            if (!string.IsNullOrWhiteSpace(stream.Language))
+                args.AddRange(new[] { $"-metadata:s:s:{index}", $"language={stream.Language}" });
+            if (!string.IsNullOrWhiteSpace(stream.Title))
+                args.AddRange(new[] { $"-metadata:s:s:{index}", $"title={stream.Title}" });
+        }
 
         if (encoder == VideoEncoderKind.HevcNvenc)
         {
@@ -518,7 +625,7 @@ public sealed class PipelineService
             "-c:a", "aac",
             "-b:a", "192k",
         });
-        if (textSubtitles.Length > 0)
+        if (preservedSubtitleCount > 0)
             args.AddRange(new[] { "-c:s", "mov_text" });
         args.AddRange(new[]
         {
@@ -536,10 +643,58 @@ public sealed class PipelineService
         EnsureSuccess(result, L("FfmpegEncodeStage"));
     }
 
+    private async Task<RangeSubtitleInput[]> PrepareRangeSubtitlesAsync(
+        string ffmpeg,
+        string inputPath,
+        string frameDirectory,
+        VideoRange range,
+        double outputDuration,
+        IReadOnlyList<MediaStreamInfo> streams,
+        Action<string> log,
+        CancellationToken cancellationToken)
+    {
+        if (streams.Count == 0) return Array.Empty<RangeSubtitleInput>();
+        var workspace = Directory.GetParent(frameDirectory)?.FullName
+            ?? throw new InvalidOperationException(L("OutputFolderUnknown"));
+        var directory = Directory.CreateDirectory(Path.Combine(workspace, "range_subtitles")).FullName;
+        var prepared = new List<RangeSubtitleInput>();
+        foreach (var stream in streams)
+        {
+            var path = Path.Combine(directory, $"subtitle_{stream.Index:000}.srt");
+            var args = new[]
+            {
+                "-hide_banner", "-y",
+                "-ss", range.StartSeconds.ToString("0.########", CultureInfo.InvariantCulture),
+                "-t", range.DurationSeconds.ToString("0.########", CultureInfo.InvariantCulture),
+                "-i", inputPath,
+                "-map", $"0:{stream.Index}",
+                "-c:s", "srt",
+                path
+            };
+            var result = await _runner.RunAsync(new ProcessCommand(ffmpeg, args),
+                line => { if (!IsNoisyToolProgress(line)) log(line); }, cancellationToken);
+            EnsureSuccess(result, L("RangeSubtitleStage"));
+            var cueCount = SubtitleRangeService.ClampSrtFile(path, outputDuration);
+            if (cueCount > 0)
+            {
+                prepared.Add(new RangeSubtitleInput(path, stream));
+                log(L("RangeSubtitlePrepared", stream.Index, cueCount));
+            }
+            else
+            {
+                try { File.Delete(path); } catch { }
+            }
+        }
+        return prepared.ToArray();
+    }
+
+    private sealed record RangeSubtitleInput(string Path, MediaStreamInfo Stream);
+
     private async Task<StageStats> MonitorFramesAsync(
         Task<ProcessResult> processTask,
         string outputDirectory,
         long expectedFrames,
+        long initialFrames,
         double startPercent,
         double endPercent,
         string stage,
@@ -554,15 +709,29 @@ public sealed class PipelineService
         var nextLogAt = TimeSpan.FromSeconds(30);
         DateTimeOffset? lowGpuSince = null;
         var idleWarningSent = false;
+        var progressGate = new FrameProgressGate(initialFrames);
+
+        void ReportCompletedFrames(long count)
+        {
+            if (!progressGate.TryAdvance(count)) return;
+            var processedCount = Math.Max(0, count - initialFrames);
+            var ratio = expectedFrames > 0 ? Math.Clamp((double)count / expectedFrames, 0, 1) : 0;
+            var percent = startPercent + (endPercent - startPercent) * ratio;
+            var rate = processedCount / Math.Max(0.001, timer.Elapsed.TotalSeconds);
+            var remaining = rate > 0 && expectedFrames > count
+                ? TimeSpan.FromSeconds((expectedFrames - count) / rate)
+                : (TimeSpan?)null;
+            progress.Report(new PipelineProgress(stage, percent,
+                L("FrameProgress", stage, count, expectedFrames), remaining));
+        }
 
         while (!processTask.IsCompleted)
         {
             cancellationToken.ThrowIfCancellationRequested();
             var count = CountPng(outputDirectory);
-            var ratio = expectedFrames > 0 ? Math.Clamp((double)count / expectedFrames, 0, 1) : 0;
-            var percent = startPercent + (endPercent - startPercent) * ratio;
-            progress.Report(new PipelineProgress(stage, percent,
-                L("FrameProgress", stage, count, expectedFrames)));
+            var processedCount = Math.Max(0, count - initialFrames);
+            var rate = processedCount / Math.Max(0.001, timer.Elapsed.TotalSeconds);
+            ReportCompletedFrames(count);
 
             if (timer.Elapsed >= nextMetricsAt)
             {
@@ -587,7 +756,7 @@ public sealed class PipelineService
                     if (timer.Elapsed >= nextLogAt)
                     {
                         nextLogAt = timer.Elapsed + TimeSpan.FromSeconds(30);
-                        var fps = count / Math.Max(0.001, timer.Elapsed.TotalSeconds);
+                        var fps = processedCount / Math.Max(0.001, timer.Elapsed.TotalSeconds);
                         log(L("StageMeasurement", stage, count, expectedFrames, fps, metrics.GpuUtilizationPercent,
                             metrics.GpuMemoryUsedMiB, metrics.GpuMemoryTotalMiB, metrics.GpuPowerWatts));
                     }
@@ -596,11 +765,19 @@ public sealed class PipelineService
             await Task.Delay(1000, cancellationToken);
         }
 
+        // Capture a frame completed between the last timer tick and process exit.
+        ReportCompletedFrames(CountPng(outputDirectory));
         timer.Stop();
         return new StageStats(timer.Elapsed, gpuSamples);
     }
 
     private sealed record StageStats(TimeSpan Elapsed, IReadOnlyList<HardwareMetrics> GpuSamples);
+
+    private static StagePerformance CreateStagePerformance(string stage, StageStats stats, long frames)
+        => new(stage, stats.Elapsed.TotalSeconds, frames,
+            frames / Math.Max(0.001, stats.Elapsed.TotalSeconds),
+            stats.GpuSamples.Count == 0 ? null : stats.GpuSamples.Average(x => x.GpuUtilizationPercent),
+            stats.GpuSamples.Count == 0 ? null : stats.GpuSamples.Max(x => x.GpuMemoryUsedMiB));
 
     private static void LogStageStats(string stage, StageStats stats, long frames, ProcessResult result, Action<string> log)
     {

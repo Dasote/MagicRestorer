@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [string]$Version = "0.4.2-alpha.1",
+    [string]$Version = "0.4.4-alpha.2",
     [string]$NsisPath = "C:\Program Files (x86)\NSIS\makensis.exe",
     [switch]$NoRestore,
     [switch]$SkipInstaller
@@ -148,7 +148,7 @@ if (-not $SkipInstaller)
     if ($LASTEXITCODE -ne 0) { throw "NSIS compilation failed." }
 }
 
-$releaseNotes = Join-Path $root "docs\RELEASE_NOTES_0.4.2-alpha.1.md"
+$releaseNotes = Join-Path $root "docs\RELEASE_NOTES_0.4.4-alpha.2.md"
 Copy-Item -LiteralPath $releaseNotes -Destination (Join-Path $releaseRoot "RELEASE_NOTES.md")
 Copy-Item -LiteralPath (Join-Path $root "PUBLIC_RELEASE_CHECKLIST.md") -Destination $releaseRoot
 

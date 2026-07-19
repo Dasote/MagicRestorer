@@ -101,6 +101,47 @@ public sealed class JobRecoveryService
         }
     }
 
+    public DeletedRecoverableJob DeleteRecoverableJob(string workspace)
+    {
+        var full = Path.GetFullPath(workspace);
+        var parent = Directory.GetParent(full)?.FullName;
+        var managedRoot = _jobsRoots.FirstOrDefault(root => string.Equals(
+            root.TrimEnd(Path.DirectorySeparatorChar),
+            parent?.TrimEnd(Path.DirectorySeparatorChar),
+            StringComparison.OrdinalIgnoreCase));
+        if (managedRoot is null)
+            throw new InvalidOperationException(LocalizationService.T("DeleteJobOutsideRoot"));
+        if (!Directory.Exists(full))
+            throw new DirectoryNotFoundException(LocalizationService.T("DeleteJobMissing"));
+
+        var manifest = Load(full)
+            ?? throw new InvalidOperationException(LocalizationService.T("DeleteJobInvalidManifest"));
+        if (!string.Equals(Path.GetFullPath(manifest.WorkspacePath), full,
+                StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException(LocalizationService.T("DeleteJobManifestMismatch"));
+        if (manifest.Settings is null)
+            throw new InvalidOperationException(LocalizationService.T("DeleteJobInvalidManifest"));
+        if (manifest.Status is not (JobManifestStatus.Interrupted or JobManifestStatus.Failed))
+            throw new InvalidOperationException(LocalizationService.T("DeleteJobStatusRejected", manifest.Status));
+
+        var releasedBytes = WorkspaceStorageService.GetDirectorySize(full, CancellationToken.None);
+        var archiveDirectory = Directory.CreateDirectory(Path.Combine(managedRoot, "Logs", "DeletedJobs")).FullName;
+        var archivePrefix = $"{DateTime.Now:yyyyMMdd_HHmmss}_{manifest.JobId}_{Guid.NewGuid():N}";
+        var archivedManifest = Path.Combine(archiveDirectory, archivePrefix + ".manifest.json");
+        File.Copy(Path.Combine(full, ManifestFileName), archivedManifest, overwrite: false);
+
+        string? archivedLog = null;
+        var sourceLog = Path.Combine(full, "magic-restorer.log");
+        if (File.Exists(sourceLog))
+        {
+            archivedLog = Path.Combine(archiveDirectory, archivePrefix + ".log");
+            File.Copy(sourceLog, archivedLog, overwrite: false);
+        }
+
+        Directory.Delete(full, recursive: true);
+        return new DeletedRecoverableJob(full, releasedBytes, archivedManifest, archivedLog);
+    }
+
     private void Save(JobManifest manifest)
     {
         Directory.CreateDirectory(manifest.WorkspacePath);

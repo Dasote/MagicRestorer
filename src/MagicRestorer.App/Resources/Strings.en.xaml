@@ -17,6 +17,11 @@
     <sys:String x:Key="WorkspaceToolTip">Folder used for intensive input, AI output, and interpolated PNG reads and writes. Choose a dedicated folder.</sys:String>
     <sys:String x:Key="AnalysisLabel">Analysis</sys:String>
     <sys:String x:Key="AnalysisPrompt">Select a video to analyze its resolution, frame rate, and duration.</sys:String>
+    <sys:String x:Key="RangeEnabled">Process selected range only</sys:String>
+    <sys:String x:Key="RangeStart">Start</sys:String>
+    <sys:String x:Key="RangeEnd">End</sys:String>
+    <sys:String x:Key="RangeStartSlider">Start</sys:String>
+    <sys:String x:Key="RangeEndSlider">End</sys:String>
     <sys:String x:Key="BrowseButton">Browse...</sys:String>
     <sys:String x:Key="QualityFrameHeader">Quality and Frame Rate</sys:String>
     <sys:String x:Key="MonitorLabel">Viewing monitor</sys:String>
@@ -61,6 +66,7 @@
     <sys:String x:Key="VerifyToolsButton">Check tools</sys:String>
     <sys:String x:Key="UpdateToolsButton">Check tool updates</sys:String>
     <sys:String x:Key="ResumeJobButton">Interrupted job</sys:String>
+    <sys:String x:Key="ManageInterruptedJobsButton">Manage interrupted jobs</sys:String>
     <sys:String x:Key="OpenOutputButton">Open output folder</sys:String>
     <sys:String x:Key="UpdateUnknown">Updates: not checked</sys:String>
     <sys:String x:Key="ProgressLabel">Progress</sys:String>

@@ -1,4 +1,4 @@
-# Magic Restorer α v0.4.2
+# Magic Restorer α v0.4.4
 
 [English](README.en.md)
 
@@ -9,6 +9,7 @@ Magic Restorerは、AI動画アップスケールとフレーム補間をWindows
 ## 主な機能
 
 - MP4 / MKV / MOV / AVI / WebMの選択とドラッグ＆ドロップ
+- 開始・終了時刻またはスライダーで指定した範囲だけを切り出してAI処理
 - Real-ESRGANによる実写・アニメ向け2倍／4倍アップスケール
 - RIFEによる実中間フレーム生成と60 / 90 / 120fps出力
 - 接続モニターに合わせた解像度・FPS推奨
@@ -16,7 +17,9 @@ Magic Restorerは、AI動画アップスケールとフレーム補間をWindows
 - 標準／高／最高の画質プリセットと、標準／高速／最大負荷の性能プリセット
 - 場面転換をまたぐ補間の保護
 - 複数音声、テキスト字幕、チャプターの保持
-- 中断ジョブ再開、処理時間・容量推定、工程別性能ログ
+- 完成済みフレームを再利用する中断ジョブ再開、完成時だけの進捗通知、実測履歴による時間予測補正
+- 中断ジョブの使用容量確認と、元動画・出力動画を保護した安全な削除
+- 処理履歴から出力・ログ・作業フォルダを開く機能と、完了済み中間ファイルの安全な整理
 - 中間PNGの一時保存先指定
 - 日本語／英語の即時切り替えと設定保存
 - 搭載ツールの公式更新確認（通知のみ、自動置換なし）
@@ -59,7 +62,7 @@ dotnet run --project .\src\MagicRestorer.Tests\MagicRestorer.Tests.csproj -c Rel
 .\scripts\Build-PublicRelease.ps1
 ```
 
-生成先は`artifacts/release/v0.4.2-alpha.1/`です。
+生成先は`artifacts/release/v0.4.4-alpha.2/`です。
 
 ## プライバシー
 

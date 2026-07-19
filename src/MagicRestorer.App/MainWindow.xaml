@@ -1,7 +1,7 @@
 <Window x:Class="MagicRestorer.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Magic Restorer α v0.4.2"
+        Title="Magic Restorer α v0.4.4"
         Icon="Assets/MagicRestorer.ico"
         Width="1280" Height="920"
         MinWidth="1000" MinHeight="700"
@@ -36,7 +36,7 @@
                             <TextBlock Text="{DynamicResource NavHome}" Foreground="{StaticResource AccentBrush}" />
                         </StackPanel>
                     </Button>
-                    <Button Style="{StaticResource SidebarButtonStyle}" IsHitTestVisible="False" Opacity="0.7">
+                    <Button x:Name="HistoryButton" Style="{StaticResource SidebarButtonStyle}" Click="History_Click">
                         <StackPanel Orientation="Horizontal"><TextBlock Text="◷" FontSize="20" Width="34" /><TextBlock Text="{DynamicResource NavHistory}" /></StackPanel>
                     </Button>
                     <Button Style="{StaticResource SidebarButtonStyle}" IsHitTestVisible="False" Opacity="0.7">
@@ -80,6 +80,7 @@
                     <Grid>
                         <Grid.RowDefinitions>
                             <RowDefinition Height="116" />
+                            <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
@@ -128,6 +129,41 @@
                         <TextBlock x:Name="MetadataTextBlock" Grid.Row="4" Grid.Column="1" Grid.ColumnSpan="2"
                                    Margin="6,8,6,4" TextWrapping="Wrap" Foreground="{StaticResource MutedTextBrush}"
                                    Text="{DynamicResource AnalysisPrompt}" />
+
+                        <Border Grid.Row="5" Grid.ColumnSpan="3" Margin="2,8,2,2" Padding="8"
+                                BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="4"
+                                Background="{StaticResource PanelBackgroundAltBrush}">
+                            <StackPanel>
+                                <WrapPanel>
+                                    <CheckBox x:Name="RangeEnabledCheckBox" Content="{DynamicResource RangeEnabled}"
+                                              Checked="RangeEnabled_Changed" Unchecked="RangeEnabled_Changed" />
+                                    <TextBlock Text="{DynamicResource RangeStart}" Margin="12,0,2,0" />
+                                    <TextBox x:Name="RangeStartTextBox" Width="92" Text="00:00:00.0"
+                                             LostFocus="RangeTime_LostFocus" />
+                                    <TextBlock Text="{DynamicResource RangeEnd}" Margin="12,0,2,0" />
+                                    <TextBox x:Name="RangeEndTextBox" Width="92" Text="00:00:00.0"
+                                             LostFocus="RangeTime_LostFocus" />
+                                    <TextBlock x:Name="RangeSummaryTextBlock" Margin="12,0,0,0"
+                                               Foreground="{StaticResource AccentBrush}" />
+                                </WrapPanel>
+                                <Grid Margin="8,2,8,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="70" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                    </Grid.RowDefinitions>
+                                    <TextBlock Grid.Row="0" Grid.Column="0" Text="{DynamicResource RangeStartSlider}" />
+                                    <Slider x:Name="RangeStartSlider" Grid.Row="0" Grid.Column="1" Minimum="0" Maximum="1"
+                                            ValueChanged="RangeSlider_Changed" IsMoveToPointEnabled="True" />
+                                    <TextBlock Grid.Row="1" Grid.Column="0" Text="{DynamicResource RangeEndSlider}" />
+                                    <Slider x:Name="RangeEndSlider" Grid.Row="1" Grid.Column="1" Minimum="0" Maximum="1" Value="1"
+                                            ValueChanged="RangeSlider_Changed" IsMoveToPointEnabled="True" />
+                                </Grid>
+                            </StackPanel>
+                        </Border>
                     </Grid>
                 </GroupBox>
 
@@ -250,6 +286,7 @@
                     <Button Content="{DynamicResource VerifyToolsButton}" Click="VerifyTools_Click" />
                     <Button x:Name="ToolUpdateButton" Content="{DynamicResource UpdateToolsButton}" Click="ToolUpdate_Click" />
                     <Button x:Name="ResumeJobButton" Content="{DynamicResource ResumeJobButton}" Click="ResumeJob_Click" IsEnabled="False" />
+                    <Button x:Name="ManageInterruptedJobsButton" Content="{DynamicResource ManageInterruptedJobsButton}" Click="ManageInterruptedJobs_Click" IsEnabled="False" />
                     <Button Content="{DynamicResource OpenOutputButton}" Click="OpenOutputFolder_Click" />
                     <TextBlock x:Name="ToolUpdateStatusTextBlock" Text="{DynamicResource UpdateUnknown}" VerticalAlignment="Center"
                                Margin="10,0,0,0" Foreground="{StaticResource MutedTextBrush}" />

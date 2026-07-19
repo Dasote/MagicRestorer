@@ -2,7 +2,7 @@
 
 ## 現在の状態
 
-Magic Restorer α v0.4.2は日本語・英語切り替え、言語設定保存、自己完結型Release発行、NSISインストーラー、Portable ZIP、公開ソースZIPまで生成済みである。自動テストは40件。Real-ESRGANとRIFEはライセンス文と必要モデルを同梱し、GPLv3静的ビルドのFFmpegは公開パッケージから分離している。
+Magic Restorer α v0.4.4は日本語・英語切り替え、言語設定保存、処理履歴と一時領域管理、動画範囲指定、中断再開、中断ジョブ安全削除、自己完結型Release発行、NSISインストーラー、Portable ZIP、公開ソースZIPまで生成可能である。自動テストは58件。Real-ESRGANとRIFEはライセンス文と必要モデルを同梱し、GPLv3静的ビルドのFFmpegは公開パッケージから分離している。
 
 ## 目標
 

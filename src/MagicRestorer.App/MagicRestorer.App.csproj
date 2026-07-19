@@ -9,7 +9,7 @@
     <ApplicationIcon>Assets\MagicRestorer.ico</ApplicationIcon>
     <AssemblyName>MagicRestorer</AssemblyName>
     <RootNamespace>MagicRestorer</RootNamespace>
-    <Version>0.4.2-alpha.1</Version>
+    <Version>0.4.4-alpha.2</Version>
     <Authors>Magic Restorer contributors</Authors>
     <Description>AI video upscaling and frame interpolation desktop application.</Description>
   </PropertyGroup>
@@ -26,9 +26,7 @@
       <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
     </Content>
     <Content Include="..\..\tools\realesrgan\LICENSE;
-                      ..\..\tools\realesrgan\README_windows.md;
-                      ..\..\tools\realesrgan\realesrgan-ncnn-vulkan.exe;
-                      ..\..\tools\realesrgan\vcomp140.dll">
+                      ..\..\tools\realesrgan\README_windows.md">
       <Link>tools\realesrgan\%(Filename)%(Extension)</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
       <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
@@ -42,15 +40,31 @@
       <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
     </Content>
     <Content Include="..\..\tools\rife\LICENSE;
-                      ..\..\tools\rife\README.md;
-                      ..\..\tools\rife\rife-ncnn-vulkan.exe;
-                      ..\..\tools\rife\vcomp140.dll">
+                      ..\..\tools\rife\README.md">
       <Link>tools\rife\%(Filename)%(Extension)</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
       <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
     </Content>
     <Content Include="..\..\tools\rife\rife-v4.6\**\*">
       <Link>tools\rife\rife-v4.6\%(RecursiveDir)%(Filename)%(Extension)</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
+  </ItemGroup>
+
+  <ItemGroup Condition="Exists('..\..\tools\realesrgan\realesrgan-ncnn-vulkan.exe') And Exists('..\..\tools\realesrgan\vcomp140.dll')">
+    <Content Include="..\..\tools\realesrgan\realesrgan-ncnn-vulkan.exe;
+                      ..\..\tools\realesrgan\vcomp140.dll">
+      <Link>tools\realesrgan\%(Filename)%(Extension)</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
+  </ItemGroup>
+
+  <ItemGroup Condition="Exists('..\..\tools\rife\rife-ncnn-vulkan.exe') And Exists('..\..\tools\rife\vcomp140.dll')">
+    <Content Include="..\..\tools\rife\rife-ncnn-vulkan.exe;
+                      ..\..\tools\rife\vcomp140.dll">
+      <Link>tools\rife\%(Filename)%(Extension)</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
       <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
     </Content>

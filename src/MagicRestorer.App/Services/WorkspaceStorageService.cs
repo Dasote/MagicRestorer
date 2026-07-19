@@ -1,3 +1,4 @@
+using MagicRestorer.Models;
 using System.IO;
 
 namespace MagicRestorer.Services;
@@ -47,5 +48,73 @@ public static class WorkspaceStorageService
 
         var drive = new DriveInfo(driveRoot);
         return new WorkspaceRootInfo(root, drive.Name, drive.AvailableFreeSpace);
+    }
+
+    public static Task<WorkspaceUsageInfo> MeasureUsageAsync(string? configuredPath, CancellationToken cancellationToken)
+        => Task.Run(() => MeasureUsage(configuredPath, cancellationToken), cancellationToken);
+
+    public static long CleanupCompletedJobs(string? configuredPath)
+    {
+        var root = ResolveRoot(configuredPath);
+        if (!Directory.Exists(root)) return 0;
+        long released = 0;
+        var recovery = new JobRecoveryService(root);
+        foreach (var directory in EnumerateJobDirectories(root))
+        {
+            var manifest = recovery.Load(directory);
+            if (manifest?.Status != JobManifestStatus.Completed) continue;
+            released += GetDirectorySize(directory, CancellationToken.None);
+            Directory.Delete(directory, recursive: true);
+        }
+        return released;
+    }
+
+    private static WorkspaceUsageInfo MeasureUsage(string? configuredPath, CancellationToken cancellationToken)
+    {
+        var root = ResolveRoot(configuredPath);
+        if (!Directory.Exists(root)) return new WorkspaceUsageInfo(root, 0, 0, 0, 0);
+        long total = 0;
+        long completed = 0;
+        var completedCount = 0;
+        var recoverableCount = 0;
+        var recovery = new JobRecoveryService(root);
+        foreach (var directory in EnumerateJobDirectories(root))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var size = GetDirectorySize(directory, cancellationToken);
+            total += size;
+            var manifest = recovery.Load(directory);
+            if (manifest?.Status == JobManifestStatus.Completed)
+            {
+                completed += size;
+                completedCount++;
+            }
+            else if (manifest?.Status is JobManifestStatus.Interrupted or JobManifestStatus.Failed or JobManifestStatus.Running)
+            {
+                recoverableCount++;
+            }
+        }
+        return new WorkspaceUsageInfo(root, total, completed, completedCount, recoverableCount);
+    }
+
+    private static IEnumerable<string> EnumerateJobDirectories(string root)
+        => Directory.EnumerateDirectories(root).Where(path =>
+            !Path.GetFileName(path).Equals("Logs", StringComparison.OrdinalIgnoreCase) &&
+            !Path.GetFileName(path).Equals("History", StringComparison.OrdinalIgnoreCase));
+
+    public static long GetDirectorySize(string directory, CancellationToken cancellationToken)
+    {
+        long total = 0;
+        try
+        {
+            foreach (var file in Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                try { total += new FileInfo(file).Length; } catch { }
+            }
+        }
+        catch (UnauthorizedAccessException) { }
+        catch (DirectoryNotFoundException) { }
+        return total;
     }
 }

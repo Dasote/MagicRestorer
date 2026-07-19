@@ -68,6 +68,47 @@ Check(custom.OutputWidth == 1000 && custom.OutputHeight == 562 && custom.OutputF
 Check((int)FrameRateMode.Keep == 0 && (int)FrameRateMode.Double == 1, "legacy FPS enum values");
 Check((int)OutputResolutionMode.Original == 0 && (int)OutputResolutionMode.Scale4x == 5, "legacy resolution enum values");
 
+Check(VideoRangeService.TryParseTimecode("20:00", out var twentyMinutes) && twentyMinutes == 1200 &&
+      VideoRangeService.TryParseTimecode("01:02:03.5", out var detailedTime) && detailedTime == 3723.5,
+    "range timecode parsing");
+var longVideo = new VideoMetadata
+{
+    Width = 1920, Height = 1080, FramesPerSecond = 30, DurationSeconds = 3600,
+    EstimatedFrameCount = 108000, FieldOrder = "progressive"
+};
+var rangeSettings = Settings();
+rangeSettings = new VideoJobSettings
+{
+    InputPath = rangeSettings.InputPath, OutputPath = rangeSettings.OutputPath,
+    OutputResolution = rangeSettings.OutputResolution, FrameRateMode = rangeSettings.FrameRateMode,
+    AspectRatioMode = rangeSettings.AspectRatioMode, MonitorWidth = 1920, MonitorHeight = 1080,
+    RangeEnabled = true, RangeStartSeconds = 1200, RangeEndSeconds = 1800
+};
+var selectedRange = VideoRangeService.Resolve(rangeSettings, longVideo);
+Check(selectedRange.StartSeconds == 1200 && selectedRange.DurationSeconds == 600 && selectedRange.IsPartial,
+    "20-to-30-minute range selection");
+var previewRange = VideoRangeService.Resolve(new VideoJobSettings
+{
+    InputPath = "input.mp4", OutputPath = "output.mp4", RangeEnabled = true,
+    RangeStartSeconds = 1200, RangeEndSeconds = 1800, PreviewOnly = true, PreviewSeconds = 10
+}, longVideo);
+Check(previewRange.StartSeconds == 1200 && previewRange.DurationSeconds == 10,
+    "preview starts at selected range");
+var rangePlan = service.CreatePlan(longVideo, Display(1920, 1080), rangeSettings);
+var rangeEstimate = new ProcessingEstimateService().Calculate(longVideo, rangePlan, rangeSettings);
+var fullEstimate = new ProcessingEstimateService().Calculate(longVideo, rangePlan, Settings());
+Check(Math.Abs(rangeEstimate.Seconds / fullEstimate.Seconds - 1d / 6d) < 0.001,
+    "range estimate uses selected duration");
+var subtitleRangePath = Path.Combine(Environment.CurrentDirectory, "artifacts", "performance", "range-subtitle-test.srt");
+Directory.CreateDirectory(Path.GetDirectoryName(subtitleRangePath)!);
+File.WriteAllText(subtitleRangePath,
+    "1\n00:00:00,000 --> 00:00:00,700\nFirst\n\n2\n00:00:00,900 --> 00:00:01,600\nSecond\n\n3\n00:00:01,700 --> 00:00:02,000\nOutside\n");
+var clampedCues = SubtitleRangeService.ClampSrtFile(subtitleRangePath, 1.0);
+var clampedText = File.ReadAllText(subtitleRangePath);
+Check(clampedCues == 2 && clampedText.Contains("00:00:00,900 --> 00:00:01,000") &&
+      !clampedText.Contains("Outside", StringComparison.Ordinal),
+    "range subtitle cues are clamped");
+
 var settingsPath = Path.Combine(Environment.CurrentDirectory, "artifacts", "performance", "monitor-settings-test.json");
 var settingsService = new UserSettingsService(settingsPath);
 settingsService.Save(new UserSettings
@@ -87,6 +128,43 @@ Check(loaded.SelectedDisplayId == "disconnected-monitor" && loaded.FrameRateMode
       loaded.QualityPreset == QualityPreset.Highest && loaded.PerformancePreset == PerformancePreset.Fast &&
       loaded.Language == LocalizationService.English,
     "settings round-trip");
+
+var frameResumeRoot = Path.Combine(Environment.CurrentDirectory, "artifacts", "performance",
+    "frame-resume-test", Guid.NewGuid().ToString("N"));
+var frameResumeInput = Directory.CreateDirectory(Path.Combine(frameResumeRoot, "input_frames")).FullName;
+var frameResumeOutput = Directory.CreateDirectory(Path.Combine(frameResumeRoot, "upscaled_frames")).FullName;
+var completePngMarker = new byte[]
+{
+    137, 80, 78, 71, 13, 10, 26, 10,
+    0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130
+};
+for (var index = 0; index < 4; index++)
+    File.WriteAllBytes(Path.Combine(frameResumeInput, $"{index:D8}.png"), completePngMarker);
+File.WriteAllBytes(Path.Combine(frameResumeOutput, "00000000.png"), completePngMarker);
+File.WriteAllBytes(Path.Combine(frameResumeOutput, "00000001.png"), completePngMarker);
+File.WriteAllBytes(Path.Combine(frameResumeOutput, "00000002.png"), completePngMarker[..8]);
+string? pendingResumeDirectory;
+using (var pendingBatch = FrameResumeService.PreparePendingBatch(frameResumeInput, frameResumeOutput))
+{
+    pendingResumeDirectory = pendingBatch.TemporaryDirectory;
+    var pendingNames = Directory.EnumerateFiles(pendingBatch.InputDirectory, "*.png")
+        .Select(Path.GetFileName).OrderBy(x => x).ToArray();
+    Check(pendingBatch.CompletedFrameCount == 2 && pendingBatch.PendingFrameCount == 2,
+        "partial upscale resume counts completed frames");
+    Check(pendingNames.SequenceEqual(new[] { "00000002.png", "00000003.png" }),
+        "partial upscale resume batches only pending frames");
+    Check(!File.Exists(Path.Combine(frameResumeOutput, "00000002.png")),
+        "partial upscale resume removes truncated output");
+}
+Check(pendingResumeDirectory is not null && !Directory.Exists(pendingResumeDirectory),
+    "partial upscale resume cleans temporary batch");
+Directory.Delete(frameResumeRoot, recursive: true);
+
+var frameProgressGate = new FrameProgressGate(1400);
+Check(!frameProgressGate.TryAdvance(1400) && frameProgressGate.TryAdvance(1401) &&
+      !frameProgressGate.TryAdvance(1401) && frameProgressGate.TryAdvance(1403),
+    "frame progress notifies only after completed frame count advances");
+
 var bootstrapDirectory = Path.Combine(Environment.CurrentDirectory, "artifacts", "performance", "installer-defaults-test");
 Directory.CreateDirectory(bootstrapDirectory);
 File.WriteAllText(Path.Combine(bootstrapDirectory, "installer-default-language.txt"), LocalizationService.English);
@@ -124,7 +202,10 @@ Check(!new MediaStreamInfo(4, "subtitle", "hdmv_pgs_subtitle", "jpn", null).CanC
 var recoveryRoot = Path.Combine(Environment.CurrentDirectory, "artifacts", "performance", "job-recovery-test");
 var recoveryWorkspace = Path.Combine(recoveryRoot, Guid.NewGuid().ToString("N"));
 var recoveryService = new JobRecoveryService(recoveryRoot);
-var recoveryManifest = recoveryService.Create(recoveryWorkspace, Settings());
+var recoveryManifest = recoveryService.Create(recoveryWorkspace, rangeSettings);
+var loadedRecoveryRange = recoveryService.Load(recoveryWorkspace)?.Settings;
+Check(loadedRecoveryRange?.RangeEnabled == true && loadedRecoveryRange.RangeStartSeconds == 1200 &&
+      loadedRecoveryRange.RangeEndSeconds == 1800, "range settings persist in job manifest");
 Check(recoveryService.FindRecoverable().All(item => item.WorkspacePath != recoveryWorkspace),
     "running job excluded from recovery");
 recoveryService.Update(recoveryManifest, JobManifestStatus.Interrupted, "Interrupted", "Upscaled", "test");
@@ -136,10 +217,84 @@ Check(recoveryService.FindRecoverable().All(item => item.WorkspacePath != recove
 var alternateRecovery = new JobRecoveryService(new[] { recoveryRoot, WorkspaceStorageService.LegacyDefaultRoot });
 Check(alternateRecovery.IsValidWorkspace(recoveryWorkspace), "custom workspace recovery root");
 
+var deletionRoot = Path.Combine(Environment.CurrentDirectory, "artifacts", "performance",
+    "interrupted-job-deletion-test", Guid.NewGuid().ToString("N"));
+Directory.CreateDirectory(deletionRoot);
+var deletionInput = Path.Combine(deletionRoot, "source.mp4");
+var deletionOutput = Path.Combine(deletionRoot, "output.mp4");
+File.WriteAllBytes(deletionInput, [1, 2, 3]);
+File.WriteAllBytes(deletionOutput, [4, 5, 6]);
+var deletionWorkspace = Path.Combine(deletionRoot, "interrupted-job");
+var deletionService = new JobRecoveryService(deletionRoot);
+var deletionManifest = deletionService.Create(deletionWorkspace, new VideoJobSettings
+{
+    InputPath = deletionInput,
+    OutputPath = deletionOutput
+});
+File.WriteAllText(Path.Combine(deletionWorkspace, "magic-restorer.log"), "diagnostic log");
+Directory.CreateDirectory(Path.Combine(deletionWorkspace, "input_frames"));
+File.WriteAllBytes(Path.Combine(deletionWorkspace, "input_frames", "00000001.png"), new byte[4096]);
+deletionService.Update(deletionManifest, JobManifestStatus.Interrupted, "Interrupted", "FramesExtracted");
+var deletedJob = deletionService.DeleteRecoverableJob(deletionWorkspace);
+Check(!Directory.Exists(deletionWorkspace) && File.Exists(deletionInput) && File.Exists(deletionOutput),
+    "interrupted job deletion preserves source and output videos");
+Check(File.Exists(deletedJob.ArchivedManifestPath) && File.Exists(deletedJob.ArchivedLogPath),
+    "interrupted job deletion archives manifest and log");
+Check(deletedJob.ReleasedBytes >= 4096,
+    "interrupted job deletion reports released storage");
+
+var runningDeletionWorkspace = Path.Combine(deletionRoot, "running-job");
+var runningDeletionManifest = deletionService.Create(runningDeletionWorkspace, Settings());
+var runningDeleteRejected = false;
+try { deletionService.DeleteRecoverableJob(runningDeletionWorkspace); }
+catch (InvalidOperationException) { runningDeleteRejected = true; }
+Check(runningDeleteRejected && Directory.Exists(runningDeletionWorkspace),
+    "running job deletion is rejected");
+deletionService.Update(runningDeletionManifest, JobManifestStatus.Failed, "Failed", "None", "test cleanup");
+deletionService.DeleteRecoverableJob(runningDeletionWorkspace);
+
 var temporaryRoot = Path.Combine(Environment.CurrentDirectory, "artifacts", "performance", "workspace-storage-test");
 var temporaryRootInfo = WorkspaceStorageService.PrepareRoot(temporaryRoot);
 Check(Directory.Exists(temporaryRootInfo.Path) && temporaryRootInfo.AvailableFreeBytes > 0,
     "custom workspace root writable");
+
+var historyRoot = Path.Combine(Environment.CurrentDirectory, "artifacts", "performance", "history-test");
+Directory.CreateDirectory(historyRoot);
+var historyResult = new PipelineExecutionResult(
+    "history-test-job", "input.mp4", Path.Combine(historyRoot, "output.mp4"),
+    Path.Combine(historyRoot, "completed-job"), Path.Combine(historyRoot, "Logs", "history-test.log"),
+    DateTimeOffset.Now.AddMinutes(-2), DateTimeOffset.Now, 1280, 720, 30, 1920, 1080, 60,
+    1024, 0, 120, UpscaleModelPreset.Anime, QualityPreset.High, PerformancePreset.Balanced, 60,
+    new[] { new StagePerformance("AI", 60, 120, 2, 42, 2048) });
+var historyService = new JobHistoryService();
+var historyPath = historyService.Save(historyRoot, historyResult);
+var historyEntries = historyService.Load(new[] { historyRoot });
+Check(File.Exists(historyPath) && historyEntries.Any(entry => entry.JobId == "history-test-job"),
+    "completed job history round-trip");
+var calibration = new ProcessingEstimateService().Calibrate(historyEntries, new VideoJobSettings
+{
+    InputPath = "input.mp4",
+    OutputPath = "output.mp4",
+    ModelPreset = UpscaleModelPreset.Anime,
+    QualityPreset = QualityPreset.High,
+    PerformancePreset = PerformancePreset.Balanced
+});
+Check(calibration.SampleCount >= 1 && calibration.Factor > 1, "historical time estimate calibration");
+
+var cleanupWorkspace = Directory.CreateDirectory(Path.Combine(historyRoot, "completed-job")).FullName;
+File.WriteAllBytes(Path.Combine(cleanupWorkspace, "frame.png"), new byte[4096]);
+var cleanupRecovery = new JobRecoveryService(historyRoot);
+var cleanupManifest = cleanupRecovery.Create(cleanupWorkspace, Settings());
+cleanupRecovery.Update(cleanupManifest, JobManifestStatus.Completed, "Completed", "Completed");
+var interruptedWorkspace = Directory.CreateDirectory(Path.Combine(historyRoot, "interrupted-job")).FullName;
+File.WriteAllBytes(Path.Combine(interruptedWorkspace, "frame.png"), new byte[4096]);
+var interruptedManifest = cleanupRecovery.Create(interruptedWorkspace, Settings());
+cleanupRecovery.Update(interruptedManifest, JobManifestStatus.Interrupted, "Interrupted", "Upscaled");
+var usageBeforeCleanup = await WorkspaceStorageService.MeasureUsageAsync(historyRoot, CancellationToken.None);
+var releasedBytes = WorkspaceStorageService.CleanupCompletedJobs(historyRoot);
+Check(usageBeforeCleanup.CompletedJobCount == 1 && releasedBytes >= 4096 &&
+      !Directory.Exists(cleanupWorkspace) && Directory.Exists(interruptedWorkspace),
+    "safe cleanup preserves interrupted jobs");
 
 var updateService = new ToolUpdateService(new ToolLocator(), new UpdateStubHandler(offline: false));
 var updateReport = await updateService.CheckAsync(CancellationToken.None);
@@ -208,6 +363,47 @@ if (args.Contains("--stream-integration", StringComparer.OrdinalIgnoreCase))
     Check(outputInfo.AudioStreams.Select(stream => stream.Language).SequenceEqual(new[] { "jpn", "eng" }) &&
           outputInfo.SubtitleStreams[0].Language == "jpn", "stream language metadata preservation");
     Check(outputMetadata.DurationSeconds >= 1.9, "subtitle does not truncate video");
+}
+
+if (args.Contains("--range-integration", StringComparer.OrdinalIgnoreCase))
+{
+    var input = Path.GetFullPath(Path.Combine(Environment.CurrentDirectory, "artifacts", "test", "stream-test.mkv"));
+    var output = Path.GetFullPath(Path.Combine(Environment.CurrentDirectory, "artifacts", "test", "range-restored.mp4"));
+    var workspaceRoot = Path.GetFullPath(Path.Combine(Environment.CurrentDirectory, "artifacts", "test", "range-workspace"));
+    var locator = new ToolLocator();
+    var probe = new VideoProbeService(locator);
+    var lines = new List<string>();
+    await new PipelineService(locator, probe).ExecuteAsync(new VideoJobSettings
+    {
+        InputPath = input,
+        OutputPath = output,
+        OutputResolution = OutputResolutionMode.Original,
+        FrameRateMode = FrameRateMode.Keep,
+        AspectRatioMode = AspectRatioMode.Fit,
+        MonitorWidth = 1920,
+        MonitorHeight = 1080,
+        Denoise = false,
+        RangeEnabled = true,
+        RangeStartSeconds = 0.5,
+        RangeEndSeconds = 1.5,
+        WorkspaceRootPath = workspaceRoot,
+        KeepWorkspace = false
+    }, new Progress<PipelineProgress>(), line =>
+    {
+        lines.Add(line);
+        Console.WriteLine(line);
+    }, CancellationToken.None);
+    var outputInfo = await probe.ProbeContainerAsync(output, CancellationToken.None);
+    var outputMetadata = await probe.ProbeAsync(output, CancellationToken.None);
+    Check(outputInfo.AudioStreams.Count == 2 && outputInfo.SubtitleStreams.Count == 1,
+        "range output preserves audio and text subtitle streams");
+    Check(outputInfo.ChapterCount == 0, "range output excludes untrimmed chapters");
+    Check(outputMetadata.DurationSeconds is >= 0.9 and <= 1.1,
+        "range output duration is one second");
+    Check(lines.Any(line => line.Contains("00:00:00.5", StringComparison.Ordinal) &&
+                           line.Contains("00:00:01.5", StringComparison.Ordinal)) &&
+          lines.Any(line => line.Contains("範囲字幕", StringComparison.Ordinal)),
+        "range selection and subtitle clamping logged");
 }
 
 if (args.Contains("--recovery-integration", StringComparer.OrdinalIgnoreCase))
