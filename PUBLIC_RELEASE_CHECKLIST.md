@@ -23,9 +23,9 @@
 
 ## GitHub files
 
-- [ ] `MagicRestorer-Setup-v0.4.4-alpha.2-win-x64.exe`
-- [ ] `MagicRestorer-Portable-v0.4.4-alpha.2-win-x64.zip`
-- [ ] `MagicRestorer-Source-v0.4.4-alpha.2.zip`
+- [ ] `MagicRestorer-Setup-v0.4.4-alpha.3-win-x64.exe`
+- [ ] `MagicRestorer-Portable-v0.4.4-alpha.3-win-x64.zip`
+- [ ] `MagicRestorer-Source-v0.4.4-alpha.3.zip`
 - [ ] `SHA256SUMS.txt`
 - [ ] `release-manifest.json`
 - [ ] `RELEASE_NOTES.md`

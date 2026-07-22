@@ -62,7 +62,7 @@ Install NSIS 3.12 and run the following command to generate public packages:
 .\scripts\Build-PublicRelease.ps1
 ```
 
-Artifacts are written to `artifacts/release/v0.4.4-alpha.2/`.
+Artifacts are written to `artifacts/release/v0.4.4-alpha.3/`.
 
 ## Privacy
 

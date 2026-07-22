@@ -62,7 +62,7 @@ dotnet run --project .\src\MagicRestorer.Tests\MagicRestorer.Tests.csproj -c Rel
 .\scripts\Build-PublicRelease.ps1
 ```
 
-生成先は`artifacts/release/v0.4.4-alpha.2/`です。
+生成先は`artifacts/release/v0.4.4-alpha.3/`です。
 
 ## プライバシー
 

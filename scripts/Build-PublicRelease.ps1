@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [string]$Version = "0.4.4-alpha.2",
+    [string]$Version = "0.4.4-alpha.3",
     [string]$NsisPath = "C:\Program Files (x86)\NSIS\makensis.exe",
     [switch]$NoRestore,
     [switch]$SkipInstaller
@@ -63,8 +63,13 @@ $requiredPublicFiles = @(
     "MagicRestorer.exe",
     "tools\realesrgan\realesrgan-ncnn-vulkan.exe",
     "tools\realesrgan\models\realesr-animevideov3-x2.bin",
+    "tools\realesrgan\models\realesr-animevideov3-x2.param",
     "tools\realesrgan\models\realesr-animevideov3-x4.bin",
+    "tools\realesrgan\models\realesr-animevideov3-x4.param",
     "tools\realesrgan\models\realesrgan-x4plus.bin",
+    "tools\realesrgan\models\realesrgan-x4plus.param",
+    "tools\realesrgan\models\realesrgan-x4plus-anime.bin",
+    "tools\realesrgan\models\realesrgan-x4plus-anime.param",
     "tools\rife\rife-ncnn-vulkan.exe",
     "tools\rife\rife-v4.6\flownet.bin",
     "ReadMe.txt",
@@ -148,7 +153,7 @@ if (-not $SkipInstaller)
     if ($LASTEXITCODE -ne 0) { throw "NSIS compilation failed." }
 }
 
-$releaseNotes = Join-Path $root "docs\RELEASE_NOTES_0.4.4-alpha.2.md"
+$releaseNotes = Join-Path $root "docs\RELEASE_NOTES_0.4.4-alpha.3.md"
 Copy-Item -LiteralPath $releaseNotes -Destination (Join-Path $releaseRoot "RELEASE_NOTES.md")
 Copy-Item -LiteralPath (Join-Path $root "PUBLIC_RELEASE_CHECKLIST.md") -Destination $releaseRoot
 

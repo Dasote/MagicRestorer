@@ -59,6 +59,7 @@ public sealed class PipelineService
         var targetWidth = plan.OutputWidth;
         var targetHeight = plan.OutputHeight;
         var aiScale = plan.AiScale;
+        var realEsrganPlan = RealEsrganModelSelector.Select(settings, aiScale);
         var missing = tools.GetMissingFor(plan.NeedsInterpolation);
         if (missing.Count > 0) throw new FileNotFoundException(string.Join(Environment.NewLine, missing));
         var workspaceRoot = WorkspaceStorageService.PrepareRoot(settings.WorkspaceRootPath);
@@ -79,6 +80,17 @@ public sealed class PipelineService
         var manifest = jobRecovery.Load(workspace) ?? jobRecovery.Create(workspace, settings);
         if (manifest.Settings is null) manifest.Settings = settings;
         var lastCompletedStage = manifest.LastCompletedStage;
+
+        if (isResume && HasAiStageArtifacts(workspace, lastCompletedStage) &&
+            !CanReuseAiStage(manifest, settings, realEsrganPlan))
+        {
+            throw new InvalidOperationException(L("UnsafeLegacyResume"));
+        }
+
+        manifest.SchemaVersion = 2;
+        manifest.RealEsrganModelName = realEsrganPlan.ModelName;
+        manifest.RealEsrganScale = realEsrganPlan.Scale;
+        manifest.RealEsrganUseTta = realEsrganPlan.UseTta;
         jobRecovery.Update(manifest, JobManifestStatus.Running, "Preparing", lastCompletedStage);
 
         using var logWriter = new StreamWriter(logPath, append: true, new UTF8Encoding(false))
@@ -117,6 +129,8 @@ public sealed class PipelineService
         if (!string.IsNullOrWhiteSpace(plan.Warning)) WriteLog(L("WarningLog", plan.Warning.Replace(Environment.NewLine, " ")));
         WriteLog(L("IntermediateFormatLog"));
         WriteLog(L("RealSettingsLog", settings.RealEsrganGpuId, settings.RealEsrganTileSize == 0 ? "auto" : settings.RealEsrganTileSize, settings.RealEsrganLoadThreads, settings.RealEsrganProcessThreads, settings.RealEsrganSaveThreads));
+        WriteLog(L("RealModelPlanLog", realEsrganPlan.ModelName, realEsrganPlan.Scale,
+            realEsrganPlan.UseTta ? "on" : "off"));
         WriteLog(L("PresetsLog", settings.QualityPreset, settings.PerformancePreset));
         LogWorkspaceDrive(workspace, WriteLog);
         var storage = await _storageInfo.TryDetectAsync(workspace, cancellationToken);
@@ -177,7 +191,7 @@ public sealed class PipelineService
             {
                 jobRecovery.Update(manifest, JobManifestStatus.Running, "Upscaling", lastCompletedStage);
                 progress.Report(new PipelineProgress(L("StageUpscale"), 18, L("UpscaleMessage")));
-                stageResults.Add(await RunRealEsrganAsync(settings, aiScale, tools.RealEsrgan!, inputFrames,
+                stageResults.Add(await RunRealEsrganAsync(settings, realEsrganPlan, tools.RealEsrgan!, inputFrames,
                     upscaledFrames, inputCount, progress, WriteLog, cancellationToken));
                 lastCompletedStage = "Upscaled";
                 jobRecovery.Update(manifest, JobManifestStatus.Running,
@@ -365,7 +379,7 @@ public sealed class PipelineService
 
     private async Task<StagePerformance> RunRealEsrganAsync(
         VideoJobSettings settings,
-        int aiScale,
+        RealEsrganExecutionPlan executionPlan,
         string executable,
         string inputDirectory,
         string outputDirectory,
@@ -375,12 +389,8 @@ public sealed class PipelineService
         CancellationToken cancellationToken)
     {
         var exeDirectory = Path.GetDirectoryName(executable)!;
-        var modelName = settings.ModelPreset == UpscaleModelPreset.Anime
-            ? settings.QualityPreset == QualityPreset.Standard
-                ? "realesr-animevideov3"
-                : "realesrgan-x4plus-anime"
-            : "realesrgan-x4plus";
         var modelPath = Path.Combine(exeDirectory, "models");
+        ValidateRealEsrganModelFiles(modelPath, executionPlan);
 
         using var frameBatch = FrameResumeService.PreparePendingBatch(inputDirectory, outputDirectory);
         if (frameBatch.CompletedFrameCount > 0)
@@ -392,15 +402,15 @@ public sealed class PipelineService
         {
             "-i", frameBatch.InputDirectory,
             "-o", outputDirectory,
-            "-s", aiScale.ToString(CultureInfo.InvariantCulture),
+            "-s", executionPlan.Scale.ToString(CultureInfo.InvariantCulture),
             "-m", modelPath,
-            "-n", modelName,
+            "-n", executionPlan.ModelName,
             "-f", "png",
             "-g", settings.RealEsrganGpuId.ToString(CultureInfo.InvariantCulture),
             "-t", settings.RealEsrganTileSize.ToString(CultureInfo.InvariantCulture),
             "-j", $"{settings.RealEsrganLoadThreads}:{settings.RealEsrganProcessThreads}:{settings.RealEsrganSaveThreads}"
         };
-        if (settings.QualityPreset == QualityPreset.Highest)
+        if (executionPlan.UseTta)
         {
             args.Add("-x");
             log(L("HighestTtaLog"));
@@ -888,6 +898,39 @@ public sealed class PipelineService
 
     private static long CountPng(string directory)
         => Directory.Exists(directory) ? Directory.EnumerateFiles(directory, "*.png").LongCount() : 0;
+
+    private static bool HasAiStageArtifacts(string workspace, string lastCompletedStage)
+        => StageRank(lastCompletedStage) >= StageRank("Upscaled") ||
+           new[] { "upscaled_frames", "rife_input_frames", "interpolated_frames" }
+               .Select(path => Path.Combine(workspace, path))
+               .Any(path => Directory.Exists(path) && Directory.EnumerateFiles(path, "*.png").Any());
+
+    private static bool CanReuseAiStage(
+        JobManifest manifest,
+        VideoJobSettings settings,
+        RealEsrganExecutionPlan executionPlan)
+    {
+        if (manifest.RealEsrganModelName is not null && manifest.RealEsrganScale is not null &&
+            manifest.RealEsrganUseTta is not null)
+            return executionPlan.Matches(manifest);
+
+        return RealEsrganModelSelector.LegacySelectionWasCompatible(settings, executionPlan.Scale);
+    }
+
+    private static void ValidateRealEsrganModelFiles(
+        string modelDirectory,
+        RealEsrganExecutionPlan executionPlan)
+    {
+        var scaleSuffix = executionPlan.ModelName == "realesr-animevideov3"
+            ? $"-x{executionPlan.Scale}" : string.Empty;
+        var basePath = Path.Combine(modelDirectory, executionPlan.ModelName + scaleSuffix);
+        foreach (var extension in new[] { ".param", ".bin" })
+        {
+            if (!File.Exists(basePath + extension))
+                throw new FileNotFoundException(
+                    $"Real-ESRGAN model file is missing: {basePath + extension}");
+        }
+    }
 
     private static int StageRank(string stage) => stage switch
     {

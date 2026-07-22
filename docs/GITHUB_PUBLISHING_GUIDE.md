@@ -7,10 +7,10 @@
 完成した公開ファイルは次にあります。
 
 ```text
-artifacts/release/v0.4.4-alpha.2/
+artifacts/release/v0.4.4-alpha.3/
 ```
 
-ソース登録には`MagicRestorer-Source-v0.4.4-alpha.2.zip`を展開した中身を使います。インストーラーとPortable ZIPは、リポジトリの通常ファイルではなくReleaseのAssetsへ添付します。
+ソース登録には`MagicRestorer-Source-v0.4.4-alpha.3.zip`を展開した中身を使います。インストーラーとPortable ZIPは、リポジトリの通常ファイルではなくReleaseのAssetsへ添付します。
 
 ## 2. GitHubリポジトリを作成
 
@@ -26,7 +26,7 @@ artifacts/release/v0.4.4-alpha.2/
 
 ブラウザーだけで登録する場合:
 
-1. `MagicRestorer-Source-v0.4.4-alpha.2.zip`を任意の空フォルダへ展開します。
+1. `MagicRestorer-Source-v0.4.4-alpha.3.zip`を任意の空フォルダへ展開します。
 2. 新しいリポジトリ画面の`uploading an existing file`、または`Add file`→`Upload files`を開きます。
 3. ZIPそのものではなく、展開した最上位フォルダ内のファイルとフォルダをアップロードします。
 4. Commit messageへ`Initial public alpha source`などと入力します。
@@ -45,16 +45,16 @@ artifacts/release/v0.4.4-alpha.2/
 ## 5. α版Releaseを作成
 
 1. リポジトリ右側の`Releases`から`Create a new release`を開きます。
-2. `Choose a tag`へ`v0.4.4-alpha.2`と入力し、新しいタグとして作成します。
-3. Release titleを`Magic Restorer α v0.4.4-alpha.2`にします。
+2. `Choose a tag`へ`v0.4.4-alpha.3`と入力し、新しいタグとして作成します。
+3. Release titleを`Magic Restorer α v0.4.4-alpha.3`にします。
 4. `Set as a pre-release`を必ず有効にします。
 5. `RELEASE_NOTES.md`の内容を説明欄へ貼り付けます。
 6. Assetsへ次のファイルを添付します。
 
 ```text
-MagicRestorer-Setup-v0.4.4-alpha.2-win-x64.exe
-MagicRestorer-Portable-v0.4.4-alpha.2-win-x64.zip
-MagicRestorer-Source-v0.4.4-alpha.2.zip
+MagicRestorer-Setup-v0.4.4-alpha.3-win-x64.exe
+MagicRestorer-Portable-v0.4.4-alpha.3-win-x64.zip
+MagicRestorer-Source-v0.4.4-alpha.3.zip
 SHA256SUMS.txt
 release-manifest.json
 ```

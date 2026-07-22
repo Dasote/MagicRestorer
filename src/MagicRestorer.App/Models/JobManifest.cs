@@ -10,7 +10,7 @@ public enum JobManifestStatus
 
 public sealed class JobManifest
 {
-    public int SchemaVersion { get; set; } = 1;
+    public int SchemaVersion { get; set; } = 2;
     public string JobId { get; set; } = Guid.NewGuid().ToString("N");
     public string WorkspacePath { get; set; } = string.Empty;
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.Now;
@@ -21,5 +21,8 @@ public sealed class JobManifest
     public string LastCompletedStage { get; set; } = "None";
     public string? LastError { get; set; }
     public List<double> SceneChangeTimes { get; set; } = new();
+    public string? RealEsrganModelName { get; set; }
+    public int? RealEsrganScale { get; set; }
+    public bool? RealEsrganUseTta { get; set; }
     public VideoJobSettings? Settings { get; set; }
 }
