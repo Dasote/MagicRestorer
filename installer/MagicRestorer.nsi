@@ -11,11 +11,11 @@ CRCCheck force
   !error "PUBLISH_DIR must point to the prepared public publish directory."
 !endif
 !ifndef OUTPUT_DIR
-  !define OUTPUT_DIR "..\artifacts\release\v0.4.4-alpha.2"
+  !define OUTPUT_DIR "..\artifacts\release\v0.4.4-alpha.3"
 !endif
 
 !define APP_NAME "Magic Restorer"
-!define APP_VERSION "0.4.4-alpha.2"
+!define APP_VERSION "0.4.4-alpha.3"
 !define APP_EXE "MagicRestorer.exe"
 !define APP_PUBLISHER "Magic Restorer contributors"
 !define APP_REG_KEY "Software\MagicRestorer"
@@ -32,7 +32,7 @@ BrandingText "Magic Restorer / NSIS"
 Icon "..\src\MagicRestorer.App\Assets\MagicRestorer.ico"
 UninstallIcon "..\src\MagicRestorer.App\Assets\MagicRestorer.ico"
 
-VIProductVersion "0.4.4.2"
+VIProductVersion "0.4.4.3"
 VIAddVersionKey /LANG=1033 "ProductName" "Magic Restorer"
 VIAddVersionKey /LANG=1033 "ProductVersion" "${APP_VERSION}"
 VIAddVersionKey /LANG=1033 "FileVersion" "${APP_VERSION}"

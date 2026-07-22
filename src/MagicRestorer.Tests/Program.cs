@@ -68,6 +68,65 @@ Check(custom.OutputWidth == 1000 && custom.OutputHeight == 562 && custom.OutputF
 Check((int)FrameRateMode.Keep == 0 && (int)FrameRateMode.Double == 1, "legacy FPS enum values");
 Check((int)OutputResolutionMode.Original == 0 && (int)OutputResolutionMode.Scale4x == 5, "legacy resolution enum values");
 
+foreach (var modelPreset in Enum.GetValues<UpscaleModelPreset>())
+foreach (var qualityPreset in Enum.GetValues<QualityPreset>())
+{
+    var modelSettings = new VideoJobSettings
+    {
+        InputPath = "input.mp4", OutputPath = "output.mp4",
+        ModelPreset = modelPreset, QualityPreset = qualityPreset
+    };
+    var execution = RealEsrganModelSelector.Select(modelSettings, 2);
+    Check(execution.ModelName == "realesr-animevideov3" && execution.Scale == 2,
+        $"2x model/scale compatibility {modelPreset}/{qualityPreset}");
+}
+
+var animeHigh4x = RealEsrganModelSelector.Select(new VideoJobSettings
+{
+    InputPath = "input.mp4", OutputPath = "output.mp4",
+    ModelPreset = UpscaleModelPreset.Anime, QualityPreset = QualityPreset.High
+}, 4);
+Check(animeHigh4x.ModelName == "realesrgan-x4plus-anime" && animeHigh4x.Scale == 4,
+    "anime high native 4x model");
+var general4x = RealEsrganModelSelector.Select(new VideoJobSettings
+{
+    InputPath = "input.mp4", OutputPath = "output.mp4",
+    ModelPreset = UpscaleModelPreset.General, QualityPreset = QualityPreset.High
+}, 4);
+Check(general4x.ModelName == "realesrgan-x4plus" && general4x.Scale == 4,
+    "general native 4x model");
+Check(!RealEsrganModelSelector.LegacySelectionWasCompatible(new VideoJobSettings
+{
+    InputPath = "input.mp4", OutputPath = "output.mp4",
+    ModelPreset = UpscaleModelPreset.Anime, QualityPreset = QualityPreset.High
+}, 2), "legacy anime high 2x mismatch rejected");
+Check(!RealEsrganModelSelector.LegacySelectionWasCompatible(new VideoJobSettings
+{
+    InputPath = "input.mp4", OutputPath = "output.mp4",
+    ModelPreset = UpscaleModelPreset.General, QualityPreset = QualityPreset.High
+}, 2), "legacy general 2x mismatch rejected");
+Check(RealEsrganModelSelector.LegacySelectionWasCompatible(new VideoJobSettings
+{
+    InputPath = "input.mp4", OutputPath = "output.mp4",
+    ModelPreset = UpscaleModelPreset.Anime, QualityPreset = QualityPreset.Standard
+}, 2), "legacy anime standard 2x remains resumable");
+var invalidScaleRejected = false;
+try { RealEsrganModelSelector.Select(Settings(), 3); }
+catch (ArgumentOutOfRangeException) { invalidScaleRejected = true; }
+Check(invalidScaleRejected, "unsupported Real-ESRGAN scale rejected");
+var protectedManifest = new JobManifest
+{
+    RealEsrganModelName = animeHigh4x.ModelName,
+    RealEsrganScale = animeHigh4x.Scale,
+    RealEsrganUseTta = animeHigh4x.UseTta
+};
+Check(animeHigh4x.Matches(protectedManifest) &&
+      !RealEsrganModelSelector.Select(new VideoJobSettings
+      {
+          InputPath = "input.mp4", OutputPath = "output.mp4",
+          ModelPreset = UpscaleModelPreset.Anime, QualityPreset = QualityPreset.High
+      }, 2).Matches(protectedManifest), "resume engine fingerprint prevents mixed AI frames");
+
 Check(VideoRangeService.TryParseTimecode("20:00", out var twentyMinutes) && twentyMinutes == 1200 &&
       VideoRangeService.TryParseTimecode("01:02:03.5", out var detailedTime) && detailedTime == 3723.5,
     "range timecode parsing");
@@ -323,6 +382,8 @@ if (args.Contains("--scene-integration", StringComparer.OrdinalIgnoreCase))
         MonitorRefreshRate = 60,
         Denoise = false,
         ProtectSceneChanges = true,
+        WorkspaceRootPath = Path.GetFullPath(Path.Combine(Environment.CurrentDirectory,
+            "artifacts", "test", "scene-integration-workspace")),
         KeepWorkspace = true
     }, new Progress<PipelineProgress>(), line =>
     {
